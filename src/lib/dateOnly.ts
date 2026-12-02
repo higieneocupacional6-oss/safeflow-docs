@@ -12,12 +12,22 @@ export function normalizeDateOnly(value?: string | null): string {
   check.setUTCFullYear(year, month - 1, day);
   check.setUTCHours(0, 0, 0, 0);
   if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return "";
+  // Rejeita anos absurdos (ex.: digitação parcial virando 0001-03-01).
+  if (year < 1900 || year > 2200) return "";
   return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
 export function formatDateOnly(value?: string | null, empty = ""): string {
   const date = normalizeDateOnly(value);
   return date ? date.split("-").reverse().join("/") : empty;
+}
+
+/** Máscara de digitação dd/mm/aaaa a partir de dígitos ou texto parcial. */
+export function maskDateOnlyBr(raw: string): string {
+  const digits = String(raw || "").replace(/\D/g, "").slice(0, 8);
+  if (digits.length <= 2) return digits;
+  if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
 }
 
 export function todayDateOnly(now = new Date()): string {

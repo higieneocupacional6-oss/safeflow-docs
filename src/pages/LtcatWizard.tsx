@@ -1,4 +1,4 @@
-import { formatDateOnly } from "@/lib/dateOnly";
+import { formatDateOnly, normalizeDateOnly } from "@/lib/dateOnly";
 import { descricaoTecnicaGravada, ltcatEvaluationFields, ltcatRiskFields } from "@/lib/ltcatRiskFields";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -47,6 +47,8 @@ import {
   diffLtcatEvaluations,
   LatestRequestGuard,
   podeReidratarLtcat,
+  sanitizeLtcatDocumentPatch,
+  sanitizeLtcatEvaluationForSave,
   stableFingerprint,
   type LtcatPersistenceBaseline,
   type LtcatSaveAck,
@@ -93,6 +95,7 @@ interface RiscoEntry {
   danos_saude: string;
   medidas_controle: string;
   descricao_tecnica: string;
+  descricao_avaliacao?: string;
   tecnica_id: string;
   equipamento_id: string;
   resultado: string;
@@ -815,6 +818,14 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
   const independenteLtcat = empresaSemContrato(empresaAtualLtcat);
   const ltcatEscopoPronto = !!empresaId && (independenteLtcat || !!contratoId);
 
+  // Reabre documento independente com contrato_id null: restaura o slug de UI.
+  useEffect(() => {
+    if (!empresaId || !independenteLtcat) return;
+    if (contratoId && contratoId !== CONTRATO_INDEPENDENTE_SLUG) return;
+    if (contratoId === CONTRATO_INDEPENDENTE_SLUG) return;
+    setContratoId(CONTRATO_INDEPENDENTE_SLUG);
+  }, [empresaId, independenteLtcat, contratoId]);
+
   const { data: contratosEmpresa = [] } = useQuery({
     queryKey: ["contratos-empresa", empresaId],
     queryFn: async () => {
@@ -1228,7 +1239,11 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
           setCurrentDraftId(doc.id);
           if (doc.empresa_id) setEmpresaId(doc.empresa_id);
           if (doc.template_id) setSelectedTemplate(doc.template_id);
+          // contrato_id null + draft "independente" = empresa sem contrato (slug só de UI).
           if ((doc as any).contrato_id) setContratoId((doc as any).contrato_id);
+          else if ((doc as any).draft_snapshot?.contratoId === CONTRATO_INDEPENDENTE_SLUG) {
+            setContratoId(CONTRATO_INDEPENDENTE_SLUG);
+          }
           if ((doc as any).responsavel_tecnico) setResponsavel((doc as any).responsavel_tecnico);
           if ((doc as any).crea) setCrea((doc as any).crea);
           if ((doc as any).cargo) setCargo((doc as any).cargo);
@@ -1257,7 +1272,10 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
               ? draftSnapshot
               : buildDraftSnapshot({
                   empresaId: doc.empresa_id || "",
-                  contratoId: (doc as any).contrato_id || "",
+                  contratoId: (doc as any).contrato_id
+                    || ((doc as any).draft_snapshot?.contratoId === CONTRATO_INDEPENDENTE_SLUG
+                      ? CONTRATO_INDEPENDENTE_SLUG
+                      : ""),
                   selectedTemplate: doc.template_id || "",
                   responsavel: (doc as any).responsavel_tecnico || "",
                   crea: (doc as any).crea || "",
@@ -1535,7 +1553,10 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
         });
         const loadedSnapshot = buildDraftSnapshot({
           empresaId: doc.empresa_id || "",
-          contratoId: (doc as any).contrato_id || "",
+          contratoId: (doc as any).contrato_id
+            || ((doc as any).draft_snapshot?.contratoId === CONTRATO_INDEPENDENTE_SLUG
+              ? CONTRATO_INDEPENDENTE_SLUG
+              : ""),
           selectedTemplate: doc.template_id || "",
           responsavel: (doc as any).responsavel_tecnico || "",
           crea: (doc as any).crea || "",
@@ -1964,36 +1985,36 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
       } as RiscoEntry;
     });
 
-    // Persistir parecer técnico vinculado ao risco (todas as funções/colaboradores deste risco)
-    if (empresaId && finalItems.length > 0) {
-      const pareceresPayload = finalItems.map(it => ({
-        empresa_id: empresaId,
-        setor_id: currentRiskSetor.id,
-        funcao_id: it.funcao_id,
-        agente_id: riskForm.agente_id,
-        colaborador_nome: it.colaborador || "",
-        parecer_tecnico: riskForm.parecer_tecnico,
-        aposentadoria_especial: riskForm.aposentadoria_especial,
-      }));
-      // Insalubridade espelha o LTCAT: salvar parecer no mesmo escopo
-      const tipoEscopoEscrita = tipoDocumento === "insalubridade" ? "ltcat" : tipoDocumento;
-      const { error: parecerError } = await supabase.from("ltcat_pareceres").upsert(
-        pareceresPayload.map(p => ({ ...p, tipo_documento: tipoEscopoEscrita })),
-        { onConflict: "empresa_id,setor_id,funcao_id,agente_id,colaborador_nome" }
-      );
-      if (parecerError) throw new Error(parecerError.message);
-    }
-
     try {
+      // Parecer no mesmo fluxo do draft: falha aqui não pode virar rejeição solta.
+      if (empresaId && finalItems.length > 0) {
+        const pareceresPayload = finalItems.map((itemRow) => ({
+          empresa_id: empresaId,
+          setor_id: currentRiskSetor.id,
+          funcao_id: itemRow.funcao_id,
+          agente_id: riskForm.agente_id,
+          colaborador_nome: itemRow.colaborador || "",
+          parecer_tecnico: riskForm.parecer_tecnico,
+          aposentadoria_especial: riskForm.aposentadoria_especial,
+        }));
+        // Insalubridade espelha o LTCAT: salvar parecer no mesmo escopo
+        const tipoEscopoEscrita = tipoDocumento === "insalubridade" ? "ltcat" : tipoDocumento;
+        const { error: parecerError } = await supabase.from("ltcat_pareceres").upsert(
+          pareceresPayload.map(p => ({ ...p, tipo_documento: tipoEscopoEscrita })),
+          { onConflict: "empresa_id,setor_id,funcao_id,agente_id,colaborador_nome" }
+        );
+        if (parecerError) throw new Error(parecerError.message);
+      }
+
       const previousRiscos = riscos;
       const novoGes = (riskForm.funcoes_ges || "").trim();
       let nextRiscos: RiscoEntry[] = [];
       if (editingRiskId) {
-        nextRiscos = riscos.flatMap(r => {
+        nextRiscos = riscos.flatMap((r) => {
           if (r.id === editingRiskId) return newRisks;
           // Propaga funcoes_ges atualizado para todos os riscos do mesmo setor
           if (novoGes && r.setor_id === currentRiskSetor.id) {
-            return { ...r, funcoes_ges: novoGes };
+            return [{ ...r, funcoes_ges: novoGes }];
           }
           return [r];
         });
@@ -3447,7 +3468,11 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
     return doc;
   };
 
-  const buildAvaliacoesPayload = (riscosSource: RiscoEntry[] = riscos) => {
+  // function declaration: hoisted — evita TDZ se o load chamar antes da linha const.
+  function buildAvaliacoesPayload(
+    riscosSource: RiscoEntry[] = riscos,
+    contratoIdFonte: string = contratoId,
+  ) {
     const asNumber = (value: any) => {
       if (value == null || value === "") return null;
       const parsed = Number(String(value).replace(",", "."));
@@ -3480,7 +3505,7 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
         cod_gfip: component.cod_gfip || row.cod_gfip || "",
         colaborador: row.colaborador || "",
         funcao_id: row.funcao_id || "",
-        data_avaliacao: row.data_avaliacao || "",
+        data_avaliacao: normalizeDateOnly(row.data_avaliacao || ""),
         descricao_avaliacao: row.descricao_avaliacao || row.descricao_tecnica || "",
         parecer_tecnico: row.parecer_tecnico || "",
         aposentadoria_especial: row.aposentadoria_especial || "",
@@ -3491,10 +3516,10 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
 
     return riscosSource.flatMap((risk) => (risk.items || []).map((item, index) => {
       const filter = (rows?: any[]) => (rows || []).filter((row) => belongsToItem(row, item, index === 0));
-      return {
+      return sanitizeLtcatEvaluationForSave({
         id: item.id,
         ficha_tecnica_resultado_id: risk.ficha_tecnica_resultado_id || "",
-        contrato_id: contratoIdPersistivel(contratoId) ?? "",
+        contrato_id: contratoIdPersistivel(contratoIdFonte) ?? "",
         setor_id: risk.setor_id || "",
         funcao_id: item.funcao_id || "",
         colaborador: item.colaborador || "",
@@ -3519,7 +3544,7 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
         descricao_avaliacao: descricaoTecnicaGravada(risk, [item]),
         parecer_tecnico: risk.parecer_tecnico || "",
         aposentadoria_especial: risk.aposentadoria_especial || "",
-        data_avaliacao: risk.data_avaliacao || "",
+        data_avaliacao: normalizeDateOnly(risk.data_avaliacao || ""),
         funcoes_ges: risk.funcoes_ges || "",
         tempo_coleta: risk.tempo_coleta || "",
         unidade_tempo_coleta: risk.unidade_tempo_coleta || "",
@@ -3527,6 +3552,7 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
         calor: filter(risk.resultados_calor).map((row, ordem) => ({
           ...row, id: row.id || crypto.randomUUID(),
           ordem,
+          data_avaliacao: normalizeDateOnly(row.data_avaliacao || ""),
           ibutg_medido: asNumber(row.ibutg_resultado ?? row.ibutg_medido ?? row.exposicao ?? row.resultado_calor),
           ibutg_limite: asNumber(row.ibutg_limite ?? row.limite_tolerancia ?? row.limite_tolerancia_calor),
           m_kcal_h: asNumber(row.m_kcal_h),
@@ -3534,6 +3560,7 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
         vibracao: filter(risk.resultados_vibracao).map((row, ordem) => ({
           ...row, id: row.id || crypto.randomUUID(),
           ordem,
+          data_avaliacao: normalizeDateOnly(row.data_avaliacao || ""),
           aren: asNumber(row.aren_resultado ?? row.aren),
           vdvr: asNumber(row.vdvr_resultado ?? row.vdvr),
           aren_limite: asNumber(row.aren_limite),
@@ -3543,6 +3570,7 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
         resultados: filter(risk.resultados_detalhados).map((row, ordem) => ({
           ...row, id: row.id || crypto.randomUUID(),
           ordem,
+          data_avaliacao: normalizeDateOnly(row.data_avaliacao || ""),
           resultado: asNumber(row.resultado),
           limite_tolerancia: asNumber(row.limite_tolerancia),
           dose_percentual: asNumber(row.dose_percentual),
@@ -3550,6 +3578,8 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
         equipamentos: index === 0 ? (risk.equipamentos_avaliacao || []).map((row, ordem) => ({
           ...row, id: row.id || crypto.randomUUID(),
           ordem,
+          data_avaliacao: normalizeDateOnly(row.data_avaliacao || ""),
+          data_calibracao: normalizeDateOnly(row.data_calibracao || ""),
         })) : [],
         epi_epc: risk.epi_id || risk.epc_id || risk.epi_eficaz || risk.epc_eficaz ? {
           // id vazio → RPC gera UUID; nunca reutilizar PK de outro GHE/setor.
@@ -3558,20 +3588,32 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
           epi_atenuacao: risk.epi_atenuacao || "", epi_eficaz: risk.epi_eficaz || "",
           epc_id: risk.epc_id || "", epc_eficaz: risk.epc_eficaz || "",
         } : {},
-      };
+      }, contratoIdFonte);
     })) as LtcatSerializedEvaluation[];
-  };
+  }
 
   const sendPendingOperation = async (operation: LtcatPendingOperation) => {
     if (!navigator.onLine) throw new Error("offline");
     suppressReloadUntilRef.current = Math.max(suppressReloadUntilRef.current, Date.now() + 60_000);
+
+    // Fronteira UUID/data: sanitiza patch e avaliações (inclui fila antiga inválida).
+    const documentPatch = sanitizeLtcatDocumentPatch(operation.documentPatch || {});
+    const contratoHint =
+      typeof operation.snapshot?.contratoId === "string"
+        ? operation.snapshot.contratoId
+        : typeof documentPatch.contrato_id === "string"
+          ? documentPatch.contrato_id
+          : null;
+    const avaliacoes = operation.changes.upserts.map((row) =>
+      sanitizeLtcatEvaluationForSave(row, contratoHint),
+    );
 
     if (operation.createDocument) {
       const { error: insertError } = await supabase.from("documentos").insert({
         id: operation.documentId,
         tipo: operation.tipoDocLabel,
         file_path: null,
-        ...operation.documentPatch,
+        ...documentPatch,
       } as any);
       if (insertError && !/duplicate|unique/i.test(insertError.message)) throw insertError;
     }
@@ -3581,8 +3623,8 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
       _empresa_id: operation.empresaId,
       _tipo_documento: operation.tipoDocumento,
       _expected_row_version: operation.expectedVersion,
-      _document_patch: operation.documentPatch,
-      _avaliacoes: operation.changes.upserts,
+      _document_patch: documentPatch,
+      _avaliacoes: avaliacoes,
       _delete_avaliacao_ids: operation.changes.deleteEvaluationIds,
       _delete_child_ids: operation.changes.deleteChildIds,
     });
@@ -3598,7 +3640,7 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
       }
       throw new Error("Existem alterações mais recentes neste documento. Seus dados locais foram preservados; revise antes de sincronizar novamente.");
     }
-    if (!data?.ok || data.count !== operation.changes.upserts.length) {
+    if (!data?.ok || data.count !== avaliacoes.length) {
       throw new Error("O banco não confirmou todas as alterações enviadas.");
     }
     return { rowVersion: Number(data.row_version), alreadyConfirmed: false };
@@ -3659,15 +3701,16 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
     const empresaNome = selectedEmpObj?.razao_social || selectedEmpObj?.nome_fantasia || "Empresa";
     const databaseSnapshot = createLtcatDatabaseSnapshot(snapshot);
     const snapshotFingerprint = stableFingerprint(snapshot);
-    const documentPatch: Record<string, any> = {
+    const documentPatch = sanitizeLtcatDocumentPatch({
       empresa_id: snapshot.empresaId,
       empresa_nome: empresaNome,
-      contrato_id: snapshot.contratoId || null,
+      // UI usa o slug "independente"; a coluna documentos.contrato_id é uuid|null.
+      contrato_id: contratoIdPersistivel(snapshot.contratoId),
       template_id: snapshot.selectedTemplate || null,
       responsavel_tecnico: snapshot.responsavel || null,
       crea: snapshot.crea || null,
       cargo: snapshot.cargo || null,
-      data_elaboracao: snapshot.dataElab || null,
+      data_elaboracao: normalizeDateOnly(snapshot.dataElab || "") || null,
       alteracoes_documento: snapshot.alteracoesDoc || null,
       revisoes: snapshot.revisoes || [],
       current_step: snapshot.step ?? 0,
@@ -3675,13 +3718,13 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
       status: typeof snapshot.status === "string" && snapshot.status
         ? snapshot.status
         : "rascunho",
-    };
-    if (typeof snapshot.file_path === "string" && snapshot.file_path) {
-      documentPatch.file_path = snapshot.file_path;
-    }
+      ...(typeof snapshot.file_path === "string" && snapshot.file_path
+        ? { file_path: snapshot.file_path }
+        : {}),
+    });
     const docId = currentDraftIdRef.current || crypto.randomUUID();
     const expectedVersion = documentVersionRef.current ?? 1;
-    const evaluations = buildAvaliacoesPayload(snapshot.riscos || []) || [];
+    const evaluations = buildAvaliacoesPayload(snapshot.riscos || [], snapshot.contratoId || contratoId) || [];
     const ids = evaluations.map((row) => row.id);
     if (new Set(ids).size !== ids.length) throw new Error("Foram encontrados identificadores repetidos nas avaliações.");
     const key = pendingOperationKey(user.id, tipoDocumento, docId);
@@ -3805,10 +3848,13 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
       console.error("[handleSaveDraft]", err);
       if (!pendingProtectedRef.current) setSaveState("error");
       setSaveError(err?.message || "Erro desconhecido");
-      toast.error(
-        "Não foi possível salvar as alterações. Seus dados foram mantidos nesta tela. Tente novamente." +
-          (err?.message ? ` (${err.message})` : ""),
-      );
+      // Autosave silencioso: só atualiza o indicador na tela — evita spam de toast a cada 5s.
+      if (!silent) {
+        toast.error(
+          "Não foi possível salvar as alterações. Seus dados foram mantidos nesta tela. Tente novamente." +
+            (err?.message ? ` (${err.message})` : ""),
+        );
+      }
       return "failed";
     } finally {
       setSavingDraft(false);
@@ -4280,7 +4326,7 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div><Label>Cargo</Label><Input className="mt-1" value={cargo} onChange={(e) => setCargo(e.target.value)} placeholder="Engenheiro de Segurança" /></div>
-                <div><Label>Data de Elaboração</Label><Input className="mt-1" type="date" value={dataElab} onChange={(e) => setDataElab(e.target.value)} /></div>
+                <div><Label>Data de Elaboração</Label><Input className="mt-1" type="date" lang="pt-BR" value={normalizeDateOnly(dataElab)} onChange={(e) => setDataElab(normalizeDateOnly(e.target.value))} /></div>
               </div>
 
               <div>
@@ -4347,15 +4393,16 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
                         </div>
                         <div>
                           <Label className="text-[10px] font-bold uppercase">Data</Label>
-                          <Input 
-                            className="mt-1 h-8 text-xs" 
-                            type="date" 
-                            value={rev.data_revisao} 
+                          <Input
+                            className="mt-1 h-8 text-xs"
+                            type="date"
+                            lang="pt-BR"
+                            value={normalizeDateOnly(rev.data_revisao)}
                             onChange={(e) => {
                               const newRevs = [...revisoes];
-                              newRevs[index].data_revisao = e.target.value;
+                              newRevs[index].data_revisao = normalizeDateOnly(e.target.value);
                               setRevisoes(newRevs);
-                            }} 
+                            }}
                           />
                         </div>
                         <div>
@@ -4958,9 +5005,10 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
                                  <div className="flex-[0.8] space-y-1.5">
                                    <Input
                                      type="date"
+                                     lang="pt-BR"
                                      className="h-11 border-muted-foreground/20 focus-visible:ring-accent"
-                                     value={riskForm.data_avaliacao}
-                                     onChange={(e) => setRiskForm({ ...riskForm, data_avaliacao: e.target.value })}
+                                     value={normalizeDateOnly(riskForm.data_avaliacao)}
+                                     onChange={(e) => setRiskForm({ ...riskForm, data_avaliacao: normalizeDateOnly(e.target.value) })}
                                    />
                                  </div>
                                 {index > 0 && (
@@ -5410,9 +5458,9 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
                                 <div>
                                   <Label className="text-[10px] font-bold uppercase">Data Aval.</Label>
                                   <div className="flex gap-1 items-end">
-                                    <Input type="date" className="mt-1 h-8 text-xs flex-1" value={eq.data_avaliacao || ""} onChange={e => {
+                                    <Input type="date" lang="pt-BR" className="mt-1 h-8 text-xs flex-1" value={normalizeDateOnly(eq.data_avaliacao || "")} onChange={(e) => {
                                       const updated = [...riskForm.equipamentos_avaliacao];
-                                      updated[eqi] = { ...updated[eqi], data_avaliacao: e.target.value };
+                                      updated[eqi] = { ...updated[eqi], data_avaliacao: normalizeDateOnly(e.target.value) };
                                       setRiskForm(prev => ({ ...prev, equipamentos_avaliacao: updated }));
                                     }} />
                                     <Button variant="ghost" size="icon" className="text-destructive h-8 w-8 shrink-0" onClick={() => {
@@ -5794,11 +5842,12 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
                         <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Data Avaliação</Label>
                         <Input
                           type="date"
+                          lang="pt-BR"
                           className="mt-1"
-                          value={row.data_avaliacao || ""}
-                          onChange={e => {
+                          value={normalizeDateOnly(row.data_avaliacao || "")}
+                          onChange={(e) => {
                             const updated = [...tempFuncaoRows];
-                            updated[ri] = { ...updated[ri], data_avaliacao: e.target.value };
+                            updated[ri] = { ...updated[ri], data_avaliacao: normalizeDateOnly(e.target.value) };
                             setTempFuncaoRows(updated);
                           }}
                         />
@@ -6202,9 +6251,9 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
                       <div className={`grid ${showSerie ? "grid-cols-5" : "grid-cols-4"} gap-3 items-end`}>
                         <div>
                           <Label className="text-xs mb-1.5 block text-muted-foreground uppercase tracking-wider font-semibold">Data da Avaliação</Label>
-                          <Input type="date" value={res.data_avaliacao || ""} onChange={e => {
+                          <Input type="date" lang="pt-BR" value={normalizeDateOnly(res.data_avaliacao || "")} onChange={(e) => {
                             const updated = [...tempResultados];
-                            updated[index].data_avaliacao = e.target.value;
+                            updated[index].data_avaliacao = normalizeDateOnly(e.target.value);
                             setTempResultados(updated);
                           }} />
                         </div>
@@ -6437,10 +6486,11 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
                       <div>
                         <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Data da Avaliação</Label>
                         <Input
-                          type="date" className="mt-1 h-8 text-sm" value={row.data_avaliacao || ""}
-                          onChange={e => {
+                          type="date" lang="pt-BR" className="mt-1 h-8 text-sm"
+                          value={normalizeDateOnly(row.data_avaliacao || "")}
+                          onChange={(e) => {
                             const updated = [...tempVibracaoRows];
-                            updated[ri].data_avaliacao = e.target.value;
+                            updated[ri].data_avaliacao = normalizeDateOnly(e.target.value);
                             setTempVibracaoRows(updated);
                           }}
                         />
@@ -6767,9 +6817,9 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
                       <div className="col-span-3">
                         <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Data Avaliação</Label>
                         <Input
-                          type="date" className="mt-1 h-8 text-sm"
-                          value={row.data_avaliacao || ""}
-                          onChange={e => updateField("data_avaliacao", e.target.value)}
+                          type="date" lang="pt-BR" className="mt-1 h-8 text-sm"
+                          value={normalizeDateOnly(row.data_avaliacao || "")}
+                          onChange={(e) => updateField("data_avaliacao", normalizeDateOnly(e.target.value))}
                         />
                       </div>
                       <div className="col-span-4">
@@ -7729,7 +7779,7 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
                       }
                       return next;
                     };
-                    cloned.items = (cloned.items || []).map((it) => reidDeep(it));
+                    cloned.items = (cloned.items || []).map((itemRow) => reidDeep(itemRow));
                     // Invariante de hidratação: risk.id === items[0].id === ltcat_avaliacoes.id
                     cloned.id = cloned.items[0]?.id || crypto.randomUUID();
                     if (!cloned.items.length) {

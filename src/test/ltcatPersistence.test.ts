@@ -4,12 +4,17 @@ import {
   createLtcatDatabaseSnapshot,
   createLtcatPersistedSnapshot,
   createSerialSaveQueue,
+  dateOnlyOrEmpty,
   diffLtcatEvaluations,
   hasLtcatPersistenceChanges,
   LatestRequestGuard,
+  sanitizeLtcatDocumentPatch,
+  sanitizeLtcatEvaluationForSave,
   serializedByteLength,
+  uuidOrEmpty,
   type LtcatSerializedEvaluation,
 } from "@/lib/ltcatPersistence";
+import { CONTRATO_INDEPENDENTE_SLUG } from "@/lib/empresaEscopo";
 
 const evaluation = (
   id: string,
@@ -134,5 +139,36 @@ describe("persistência incremental LTCAT/Insalubridade", () => {
     const changes = diffLtcatEvaluations(changed, createLtcatBaseline(original), []);
     expect(changes.upserts).toHaveLength(1);
     expect(serializedByteLength(changes)).toBeLessThan(serializedByteLength(changed) / 100);
+  });
+
+  it("bloqueia slug independente e datas BR no patch/avaliações enviados ao banco", () => {
+    expect(uuidOrEmpty(CONTRATO_INDEPENDENTE_SLUG)).toBe("");
+    expect(dateOnlyOrEmpty("25/12/2024")).toBe("2024-12-25");
+    expect(dateOnlyOrEmpty("2024-12-25")).toBe("2024-12-25");
+
+    const patch = sanitizeLtcatDocumentPatch({
+      contrato_id: CONTRATO_INDEPENDENTE_SLUG,
+      template_id: "nao-uuid",
+      data_elaboracao: "01/02/2025",
+    });
+    expect(patch.contrato_id).toBeNull();
+    expect(patch.template_id).toBeNull();
+    expect(patch.data_elaboracao).toBe("2025-02-01");
+
+    const row = sanitizeLtcatEvaluationForSave({
+      id: "11111111-1111-4111-8111-111111111111",
+      contrato_id: CONTRATO_INDEPENDENTE_SLUG,
+      data_avaliacao: "15/03/2024",
+      setor_id: "lixo",
+      componentes: [],
+      calor: [],
+      vibracao: [],
+      resultados: [],
+      equipamentos: [],
+      epi_epc: {},
+    });
+    expect(row.contrato_id).toBe("");
+    expect(row.data_avaliacao).toBe("2024-03-15");
+    expect(row.setor_id).toBe("");
   });
 });

@@ -1,3 +1,6 @@
+import { contratoIdPersistivel } from "@/lib/empresaEscopo";
+import { normalizeDateOnly } from "@/lib/dateOnly";
+
 export const LTCAT_CHILD_KEYS = [
   "componentes",
   "calor",
@@ -9,6 +12,122 @@ export const LTCAT_CHILD_KEYS = [
 
 export type LtcatChildKey = (typeof LTCAT_CHILD_KEYS)[number];
 export type LtcatSerializedEvaluation = Record<string, unknown> & { id: string };
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Aceita só UUID canônico; slugs de UI ("independente") e lixo viram "". */
+export const uuidOrEmpty = (value: unknown): string => {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  return UUID_RE.test(trimmed) ? trimmed : "";
+};
+
+/** Data civil ISO para colunas date; BR/inválida vira "". */
+export const dateOnlyOrEmpty = (value: unknown): string => {
+  if (typeof value !== "string" && typeof value !== "number") return "";
+  return normalizeDateOnly(String(value));
+};
+
+const sanitizeChildRows = (
+  rows: unknown,
+  dateKeys: string[],
+  uuidKeys: string[],
+): Record<string, unknown>[] => {
+  if (!Array.isArray(rows)) return [];
+  return rows.map((row) => {
+    if (!row || typeof row !== "object") return {};
+    const next = { ...(row as Record<string, unknown>) };
+    dateKeys.forEach((key) => {
+      if (key in next) next[key] = dateOnlyOrEmpty(next[key]);
+    });
+    uuidKeys.forEach((key) => {
+      if (key in next) next[key] = uuidOrEmpty(next[key]);
+    });
+    return next;
+  });
+};
+
+/** Patch de documentos: UUID/datas seguros para o cast do Postgres. */
+export const sanitizeLtcatDocumentPatch = (patch: Record<string, unknown>) => {
+  const next: Record<string, unknown> = { ...patch };
+  if ("contrato_id" in next) {
+    next.contrato_id = contratoIdPersistivel(
+      typeof next.contrato_id === "string" ? next.contrato_id : null,
+    );
+  }
+  if ("empresa_id" in next) {
+    const empresaId = uuidOrEmpty(next.empresa_id);
+    if (empresaId) next.empresa_id = empresaId;
+  }
+  if ("template_id" in next) {
+    next.template_id = uuidOrEmpty(next.template_id) || null;
+  }
+  if ("data_elaboracao" in next) {
+    next.data_elaboracao = dateOnlyOrEmpty(next.data_elaboracao) || null;
+  }
+  return next;
+};
+
+/** Avaliações: normaliza contrato/UUIDs/datas antes do RPC. */
+export const sanitizeLtcatEvaluationForSave = (
+  row: LtcatSerializedEvaluation,
+  contratoIdHint?: string | null,
+): LtcatSerializedEvaluation => {
+  const contratoFonte =
+    typeof row.contrato_id === "string" && row.contrato_id
+      ? row.contrato_id
+      : contratoIdHint;
+  const epi =
+    row.epi_epc && typeof row.epi_epc === "object"
+      ? (row.epi_epc as Record<string, unknown>)
+      : null;
+
+  return {
+    ...row,
+    id: uuidOrEmpty(row.id) || String(row.id || ""),
+    ficha_tecnica_resultado_id: uuidOrEmpty(row.ficha_tecnica_resultado_id),
+    contrato_id: contratoIdPersistivel(
+      typeof contratoFonte === "string" ? contratoFonte : null,
+    ) ?? "",
+    setor_id: uuidOrEmpty(row.setor_id),
+    funcao_id: uuidOrEmpty(row.funcao_id),
+    agente_id: uuidOrEmpty(row.agente_id),
+    tecnica_id: uuidOrEmpty(row.tecnica_id),
+    equipamento_id: uuidOrEmpty(row.equipamento_id),
+    unidade_resultado_id: uuidOrEmpty(row.unidade_resultado_id),
+    unidade_limite_id: uuidOrEmpty(row.unidade_limite_id),
+    data_avaliacao: dateOnlyOrEmpty(row.data_avaliacao),
+    componentes: sanitizeChildRows(row.componentes, ["data_avaliacao"], [
+      "id",
+      "funcao_id",
+      "unidade_resultado_id",
+      "unidade_limite_id",
+    ]),
+    calor: sanitizeChildRows(row.calor, ["data_avaliacao"], ["id", "funcao_id", "equipamento_id"]),
+    vibracao: sanitizeChildRows(row.vibracao, ["data_avaliacao"], ["id", "funcao_id"]),
+    resultados: sanitizeChildRows(row.resultados, ["data_avaliacao"], [
+      "id",
+      "funcao_id",
+      "unidade_resultado_id",
+      "unidade_limite_id",
+      "equipamento_registro_id",
+    ]),
+    equipamentos: sanitizeChildRows(
+      row.equipamentos,
+      ["data_avaliacao", "data_calibracao"],
+      ["id"],
+    ),
+    epi_epc: epi
+      ? {
+          ...epi,
+          id: uuidOrEmpty(epi.id),
+          epi_id: uuidOrEmpty(epi.epi_id),
+          epc_id: uuidOrEmpty(epi.epc_id),
+        }
+      : row.epi_epc,
+  };
+};
 
 export type LtcatPersistenceBaseline = {
   fingerprints: Map<string, string>;
