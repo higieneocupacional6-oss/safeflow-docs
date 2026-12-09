@@ -89,7 +89,7 @@ export function CboAutocomplete({ value, onSelect }: Props) {
             <button
               key={item.codigo}
               type="button"
-              className="w-full text-left px-3 py-2 text-sm hover:bg-accent/10 transition-colors"
+              className="w-full text-left px-3 py-2 text-sm hover:bg-muted transition-colors"
               onClick={() => handleSelect(item)}
             >
               <span className="font-mono text-xs text-muted-foreground mr-2">{item.codigo}</span>

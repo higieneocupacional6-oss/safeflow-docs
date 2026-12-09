@@ -638,10 +638,10 @@ export default function Cadastros() {
                               </TableCell>
                               <TableCell className="text-right">
                                 <div className="flex justify-end gap-2">
-                                  <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-accent" title="Editar" onClick={() => handleEdit(r)}>
+                                  <Button variant="ghost" size="icon" className="h-8 w-8 text-foreground/75 hover:text-foreground" title="Editar" onClick={() => handleEdit(r)}>
                                     <Edit className="h-4 w-4" />
                                   </Button>
-                                  <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" title="Excluir" onClick={() => handleDeleteClick(r.id)}>
+                                  <Button variant="ghost" size="icon" className="h-8 w-8 text-foreground/75 hover:text-destructive" title="Excluir" onClick={() => handleDeleteClick(r.id)}>
                                     <Trash2 className="h-4 w-4" />
                                   </Button>
                                 </div>
@@ -689,10 +689,10 @@ export default function Cadastros() {
                       <TableCell className="text-muted-foreground">{t.referencia}</TableCell>
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-2">
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-accent" onClick={() => handleEdit(t)}>
+                          <Button variant="ghost" size="icon" className="h-8 w-8 text-foreground/75 hover:text-foreground" onClick={() => handleEdit(t)}>
                             <Edit className="h-4 w-4" />
                           </Button>
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={() => handleDeleteClick(t.id)}>
+                          <Button variant="ghost" size="icon" className="h-8 w-8 text-foreground/75 hover:text-destructive" onClick={() => handleDeleteClick(t.id)}>
                             <Trash2 className="h-4 w-4" />
                           </Button>
                         </div>
@@ -730,10 +730,10 @@ export default function Cadastros() {
                       <TableCell>{u.nome}</TableCell>
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-2">
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-accent" onClick={() => handleEdit(u)}>
+                          <Button variant="ghost" size="icon" className="h-8 w-8 text-foreground/75 hover:text-foreground" onClick={() => handleEdit(u)}>
                             <Edit className="h-4 w-4" />
                           </Button>
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={() => handleDeleteClick(u.id)}>
+                          <Button variant="ghost" size="icon" className="h-8 w-8 text-foreground/75 hover:text-destructive" onClick={() => handleDeleteClick(u.id)}>
                             <Trash2 className="h-4 w-4" />
                           </Button>
                         </div>
@@ -769,10 +769,10 @@ export default function Cadastros() {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-2">
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-accent" onClick={() => handleEdit(item)}>
+                          <Button variant="ghost" size="icon" className="h-8 w-8 text-foreground/75 hover:text-foreground" onClick={() => handleEdit(item)}>
                             <Edit className="h-4 w-4" />
                           </Button>
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={() => handleDeleteClick(item.id)}>
+                          <Button variant="ghost" size="icon" className="h-8 w-8 text-foreground/75 hover:text-destructive" onClick={() => handleDeleteClick(item.id)}>
                             <Trash2 className="h-4 w-4" />
                           </Button>
                         </div>
@@ -807,10 +807,10 @@ export default function Cadastros() {
                       <TableCell className="text-xs text-muted-foreground max-w-md truncate" title={p.parecer_tecnico}>{p.parecer_tecnico}</TableCell>
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-2">
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-accent" onClick={() => handleEdit(p)}>
+                          <Button variant="ghost" size="icon" className="h-8 w-8 text-foreground/75 hover:text-foreground" onClick={() => handleEdit(p)}>
                             <Edit className="h-4 w-4" />
                           </Button>
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={() => handleDeleteClick(p.id)}>
+                          <Button variant="ghost" size="icon" className="h-8 w-8 text-foreground/75 hover:text-destructive" onClick={() => handleDeleteClick(p.id)}>
                             <Trash2 className="h-4 w-4" />
                           </Button>
                         </div>
@@ -845,8 +845,8 @@ export default function Cadastros() {
                       <TableCell className="text-sm">{t.periodicidade || "—"}</TableCell>
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-2">
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-accent" onClick={() => handleEdit(t)}><Edit className="h-4 w-4" /></Button>
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={() => handleDeleteClick(t.id)}><Trash2 className="h-4 w-4" /></Button>
+                          <Button variant="ghost" size="icon" className="h-8 w-8 text-foreground/75 hover:text-foreground" onClick={() => handleEdit(t)}><Edit className="h-4 w-4" /></Button>
+                          <Button variant="ghost" size="icon" className="h-8 w-8 text-foreground/75 hover:text-destructive" onClick={() => handleDeleteClick(t.id)}><Trash2 className="h-4 w-4" /></Button>
                         </div>
                       </TableCell>
                     </TableRow>
@@ -877,8 +877,8 @@ export default function Cadastros() {
                       <TableCell className="text-sm text-muted-foreground max-w-md truncate" title={e.descricao_esocial}>{e.descricao_esocial}</TableCell>
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-2">
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-accent" onClick={() => handleEdit(e)}><Edit className="h-4 w-4" /></Button>
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={() => handleDeleteClick(e.id)}><Trash2 className="h-4 w-4" /></Button>
+                          <Button variant="ghost" size="icon" className="h-8 w-8 text-foreground/75 hover:text-foreground" onClick={() => handleEdit(e)}><Edit className="h-4 w-4" /></Button>
+                          <Button variant="ghost" size="icon" className="h-8 w-8 text-foreground/75 hover:text-destructive" onClick={() => handleDeleteClick(e.id)}><Trash2 className="h-4 w-4" /></Button>
                         </div>
                       </TableCell>
                     </TableRow>
@@ -909,14 +909,14 @@ export default function Cadastros() {
                       <TableCell className="text-sm text-muted-foreground">{r.registro_profissional || "—"}</TableCell>
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-2">
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-accent"
+                          <Button variant="ghost" size="icon" className="h-8 w-8 text-foreground/75 hover:text-foreground"
                             onClick={() => {
                               setEditingId(r.id);
                               setEditingVersion(r.row_version ?? 1);
                               setResponsavelForm({ nome: r.nome || "", funcao: r.funcao || "", registro_profissional: r.registro_profissional || "" });
                               setResponsavelModalOpen(true);
                             }}><Edit className="h-4 w-4" /></Button>
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                          <Button variant="ghost" size="icon" className="h-8 w-8 text-foreground/75 hover:text-destructive"
                             onClick={async () => {
                               try { await deleteCatalog("responsaveis", r.id); }
                               catch (err) { toast.error(catalogErrorMessage(err)); return; }
@@ -1096,7 +1096,7 @@ export default function Cadastros() {
                       <button
                         key={r.id}
                         type="button"
-                        className={`w-full flex items-center justify-between px-3 py-2 text-sm text-left transition-colors hover:bg-accent/10 ${
+                        className={`w-full flex items-center justify-between px-3 py-2 text-sm text-left transition-colors hover:bg-muted ${
                           selected ? "bg-accent/10 font-medium" : ""
                         }`}
                         onClick={() => toggleRiscoSelection(r.id)}
@@ -1146,7 +1146,7 @@ export default function Cadastros() {
                       <button
                         key={`${s.tipo}-${s.nome}-${i}`}
                         type="button"
-                        className="text-xs px-2 py-1 rounded-md border bg-card hover:bg-accent/10 transition-colors flex items-center gap-1"
+                        className="text-xs px-2 py-1 rounded-md border bg-card hover:bg-muted transition-colors flex items-center gap-1"
                         onClick={() => setEpiEpcForm({ ...epiEpcForm, tipo: s.tipo, nome: s.nome })}
                         title={`Usar como ${s.tipo}`}
                       >

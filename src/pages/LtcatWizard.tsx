@@ -4468,22 +4468,29 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
                             setCopyRiscosTarget(setor);
                           }}
                           title="Copiar riscos de outro setor"
-                          className="absolute top-3 right-3 h-8 w-8 rounded-md flex items-center justify-center text-muted-foreground hover:text-accent hover:bg-accent/10 transition-colors"
+                          className="absolute top-3 right-3 h-8 w-8 rounded-md flex items-center justify-center text-foreground/75 transition-all hover:bg-card hover:text-foreground hover:shadow-[var(--shadow-hover-soft)]"
                         >
                           <Copy className="w-4 h-4" />
                         </button>
 
-                        <div className="flex items-start justify-between mb-3 pr-9">
-                          <div>
-                            <h3 className="font-heading text-lg font-bold text-foreground group-hover:text-accent transition-colors uppercase leading-tight">
+                        <div className="mb-3 space-y-1 pr-9">
+                          {setor.ghe_ges ? (
+                            <>
+                              <h3 className="font-heading text-lg font-semibold leading-snug tracking-tight text-foreground">
+                                <span className="mr-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-foreground/55">
+                                  GHE/GES
+                                </span>
+                                {setor.ghe_ges}
+                              </h3>
+                              <p className="text-sm font-semibold leading-snug text-foreground/80">
+                                {setor.nome_setor}
+                              </p>
+                            </>
+                          ) : (
+                            <h3 className="font-heading text-lg font-semibold leading-snug tracking-tight text-foreground">
                               {setor.nome_setor}
                             </h3>
-                            {setor.ghe_ges && (
-                              <Badge variant="secondary" className="text-xs mt-1 bg-accent/10 text-accent-foreground border-accent/20">
-                                GHE/GES: {setor.ghe_ges}
-                              </Badge>
-                            )}
-                          </div>
+                          )}
                         </div>
 
                         <div className="mt-4">
@@ -4578,7 +4585,7 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
                         <h2 className="text-4xl font-heading font-black text-foreground uppercase tracking-tighter leading-none">
                           {setorNome}
                         </h2>
-                        <Badge className="mb-1 bg-accent/10 text-accent hover:bg-accent/10 border-accent/20">
+                        <Badge className="mb-1 bg-accent/10 text-accent hover:bg-muted border-accent/20">
                           {setorRiscos.length} RISCO(S)
                         </Badge>
                       </div>
@@ -4616,7 +4623,7 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
                                   </div>
                                   <div className="flex items-center gap-2">
                                     <Button
-                                      variant="ghost" size="sm" className="h-8 gap-2 text-[10px] font-bold uppercase transition-all hover:bg-accent/10"
+                                      variant="ghost" size="sm" className="h-8 gap-2 text-[10px] font-bold uppercase transition-all hover:bg-muted"
                                       onClick={() => openRiskModal(setores.find(s => s.id === firstEntry.setor_id), firstEntry)}
                                     >
                                       <Settings className="w-3.5 h-3.5" /> Editar Risco
@@ -4675,7 +4682,7 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
 
                                         <div className="flex items-center gap-2">
                                           <Button
-                                            size="sm" variant="ghost" className="h-8 w-8 p-0 text-accent hover:bg-accent/10 rounded-lg"
+                                            size="sm" variant="ghost" className="h-8 w-8 p-0 text-accent hover:bg-muted rounded-lg"
                                             title="Editar este risco"
                                             onClick={() => openRiskModal(setores.find(s => s.id === itemEntry.setor_id), itemEntry)}
                                           >
@@ -7729,10 +7736,21 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
                             }}
                             className="h-4 w-4 accent-primary"
                           />
-                          <div className="flex-1">
-                            <div className="font-medium text-sm uppercase">{s.nome_setor}</div>
-                            {s.ghe_ges && (
-                              <div className="text-[11px] text-muted-foreground">GHE/GES: {s.ghe_ges}</div>
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            {s.ghe_ges ? (
+                              <>
+                                <div className="text-sm font-semibold tracking-tight text-foreground">
+                                  <span className="mr-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-foreground/55">
+                                    GHE/GES
+                                  </span>
+                                  {s.ghe_ges}
+                                </div>
+                                <p className="text-xs font-semibold text-foreground/80">{s.nome_setor}</p>
+                              </>
+                            ) : (
+                              <div className="text-sm font-semibold tracking-tight text-foreground">
+                                {s.nome_setor}
+                              </div>
                             )}
                           </div>
                           <Badge variant="outline" className="text-[10px]">{qtd} risco(s)</Badge>

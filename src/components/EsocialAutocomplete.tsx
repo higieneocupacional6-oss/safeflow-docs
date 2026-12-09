@@ -50,7 +50,7 @@ export function EsocialAutocomplete({ onSelect, value }: Props) {
             <button
               key={a.codigo}
               type="button"
-              className="w-full text-left px-3 py-2 hover:bg-accent/10 text-sm flex gap-2"
+              className="w-full text-left px-3 py-2 hover:bg-muted text-sm flex gap-2"
               onClick={() => {
                 onSelect(a);
                 setQuery(`${a.codigo} - ${a.descricao}`);

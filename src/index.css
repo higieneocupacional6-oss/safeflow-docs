@@ -23,18 +23,19 @@
     --primary-foreground: 0 0% 100%;
     --primary-glow: 210 45% 32%;
 
-    /* Complementar sage discreto (superfícies claras) */
-    --secondary: 145 18% 88%;
+    /* Superfícies auxiliares neutras (sem tinta verde no hover) */
+    --secondary: 210 12% 91%;
     --secondary-foreground: 210 55% 18%;
 
-    --muted: 140 14% 92%;
-    --muted-foreground: 210 18% 38%;
+    --muted: 210 10% 93%;
+    /* Texto secundário mais escuro — contraste legível em fundos claros */
+    --muted-foreground: 210 28% 26%;
 
-    /* Accent sólido — contraste em ícones/texto sobre fundo claro do portal */
+    /* Accent sólido — CTAs/chips; hover de ícones usa sombra clara, não este verde */
     --accent: 152 38% 28%;
     --accent-foreground: 0 0% 100%;
     /* Tinta suave para chips/fundos (não usar em text-accent) */
-    --accent-soft: 152 22% 90%;
+    --accent-soft: 152 18% 92%;
 
     --destructive: 0 68% 46%;
     --destructive-foreground: 0 0% 100%;
@@ -44,8 +45,8 @@
     --warning: 38 78% 46%;
     --warning-foreground: 210 55% 14%;
 
-    --border: 150 12% 86%;
-    --input: 150 12% 86%;
+    --border: 210 12% 85%;
+    --input: 210 12% 85%;
     --ring: 210 55% 28%;
 
     --radius: 0.75rem;
@@ -77,7 +78,9 @@
     --shadow-md: 0 6px 16px -4px hsl(210 40% 12% / 0.1), 0 2px 6px -2px hsl(210 40% 12% / 0.05);
     --shadow-lg: 0 14px 36px -10px hsl(210 40% 12% / 0.14), 0 4px 12px -4px hsl(210 40% 12% / 0.06);
     --shadow-glow-primary: 0 0 0 1px hsl(210 55% 28% / 0.18), 0 8px 24px -10px hsl(210 55% 20% / 0.45);
-    --shadow-glow-mint: 0 0 18px hsl(150 30% 70% / 0.25);
+    /* Sombra clara neutra — destaque sem glow verde */
+    --shadow-glow-mint: 0 1px 2px hsl(210 25% 18% / 0.05), 0 8px 22px -10px hsl(210 25% 18% / 0.14);
+    --shadow-hover-soft: 0 1px 2px hsl(210 25% 18% / 0.04), 0 6px 16px -6px hsl(210 25% 18% / 0.12);
     --shadow-card: var(--shadow-sm);
 
     --transition-base: 220ms cubic-bezier(0.16, 1, 0.3, 1);
@@ -107,7 +110,7 @@
     --secondary: 210 22% 18%;
     --secondary-foreground: 210 20% 94%;
     --muted: 210 22% 16%;
-    --muted-foreground: 210 12% 72%;
+    --muted-foreground: 210 14% 82%;
     /* Accent claro o bastante para ícones/texto sobre fundo escuro */
     --accent: 152 40% 58%;
     --accent-foreground: 210 50% 10%;
@@ -139,6 +142,8 @@
       radial-gradient(900px 600px at 10% 0%, hsl(210 40% 22% / 0.45), transparent 55%),
       radial-gradient(700px 500px at 100% 20%, hsl(200 30% 20% / 0.3), transparent 50%);
     --shadow-glow-primary: 0 0 0 1px hsl(210 45% 50% / 0.22), 0 10px 28px -12px hsl(210 60% 30% / 0.55);
+    --shadow-glow-mint: 0 1px 2px hsl(0 0% 0% / 0.2), 0 8px 22px -10px hsl(0 0% 0% / 0.35);
+    --shadow-hover-soft: 0 1px 2px hsl(0 0% 0% / 0.18), 0 6px 16px -6px hsl(0 0% 0% / 0.28);
   }
 }
 
@@ -225,6 +230,18 @@
   }
   .hover-glow-mint:hover {
     box-shadow: var(--shadow-glow-mint);
+    color: hsl(var(--foreground));
+  }
+
+  /* Ícones/ações: sombra clara + letras em destaque (sem tinta verde) */
+  .icon-action {
+    @apply text-foreground/80 transition-all;
+  }
+  .icon-action:hover,
+  .icon-action:focus-visible {
+    color: hsl(var(--foreground));
+    box-shadow: var(--shadow-hover-soft);
+    background-color: hsl(var(--card));
   }
 
   .text-gradient-mint {

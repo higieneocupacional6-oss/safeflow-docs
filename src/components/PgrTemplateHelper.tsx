@@ -273,7 +273,7 @@ export function PgrTemplateHelper() {
                     <Badge
                       key={v}
                       variant="outline"
-                      className="font-mono text-xs py-1 px-2 cursor-pointer hover:bg-accent/10"
+                      className="font-mono text-xs py-1 px-2 cursor-pointer hover:bg-muted"
                       onClick={() => handleCopy(v)}
                     >
                       {v}

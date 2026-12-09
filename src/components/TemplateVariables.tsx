@@ -262,7 +262,7 @@ export function TemplateVariables() {
                     <Badge
                       key={v}
                       variant="outline"
-                      className="font-mono text-xs py-1 px-2 cursor-pointer hover:bg-accent/10 transition-colors"
+                      className="font-mono text-xs py-1 px-2 cursor-pointer hover:bg-muted transition-colors"
                       onClick={() => handleCopy(v)}
                     >
                       {v}

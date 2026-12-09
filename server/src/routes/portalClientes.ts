@@ -28,6 +28,10 @@ function safeFilename(name: string): string {
   return name.replace(/[^\w.\-()+\sÀ-ÿ]/gi, "_").replace(/\s+/g, " ").trim().slice(0, 180) || "arquivo";
 }
 
+function isPdfUpload(filename: string, contentType: string): boolean {
+  return contentType === "application/pdf" || /\.pdf$/i.test(filename);
+}
+
 function newShortToken(): string {
   return crypto.randomBytes(6).toString("hex");
 }
@@ -84,10 +88,14 @@ portalClientesRouter.post(
       res.status(400).json({ error: "Informe filename, size e totalChunks." });
       return;
     }
+    if (!isPdfUpload(filename, contentType)) {
+      res.status(400).json({ error: "Somente arquivos PDF são aceitos no Portal Clientes." });
+      return;
+    }
     const session = await initPortalUpload({
       filename: safeFilename(filename),
       size,
-      contentType,
+      contentType: contentType || "application/pdf",
       totalChunks,
       resumeUploadId,
     });

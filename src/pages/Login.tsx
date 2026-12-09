@@ -1,6 +1,6 @@
 import { useState, FormEvent } from "react";
 import { useNavigate, useLocation, Navigate } from "react-router-dom";
-import { Loader2, Mail, Lock, ShieldCheck, FileText, BarChart3 } from "lucide-react";
+import { Loader2, Mail, Lock, ShieldCheck, FileText, BarChart3, Eye, EyeOff } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ export default function Login() {
   const location = useLocation();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -102,7 +103,7 @@ export default function Login() {
             <div className="space-y-2">
               <Label htmlFor="email">Email</Label>
               <div className="relative">
-                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-foreground/65" />
                 <Input id="email" type="email" autoComplete="email" required value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="seu@email.com" className="pl-10" />
@@ -112,10 +113,26 @@ export default function Login() {
             <div className="space-y-2">
               <Label htmlFor="password">Senha</Label>
               <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                <Input id="password" type="password" autoComplete="current-password" required value={password}
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-foreground/65" />
+                <Input
+                  id="password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="current-password"
+                  required
+                  value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••" className="pl-10" />
+                  placeholder="••••••••"
+                  className="pl-10 pr-10"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-0.5 text-foreground/70 transition-all hover:bg-card hover:text-foreground hover:shadow-[var(--shadow-hover-soft)]"
+                  aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
+                  tabIndex={-1}
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
               </div>
             </div>
 

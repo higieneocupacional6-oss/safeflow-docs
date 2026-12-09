@@ -23,7 +23,7 @@ export function ThemeToggle() {
           "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-300",
           !isDark
             ? "bg-primary text-primary-foreground shadow-md"
-            : "text-muted-foreground hover:bg-muted hover:text-foreground",
+            : "text-foreground/70 hover:bg-muted hover:text-foreground hover:shadow-[var(--shadow-hover-soft)]",
         )}
       >
         <Sun className="h-[1.125rem] w-[1.125rem]" />
@@ -38,7 +38,7 @@ export function ThemeToggle() {
           "flex h-10 w-10 items-center justify-center rounded-full transition-all duration-300",
           isDark
             ? "bg-primary text-primary-foreground shadow-md"
-            : "text-muted-foreground hover:bg-muted hover:text-foreground",
+            : "text-foreground/70 hover:bg-muted hover:text-foreground hover:shadow-[var(--shadow-hover-soft)]",
         )}
       >
         <Moon className="h-[1.125rem] w-[1.125rem]" />

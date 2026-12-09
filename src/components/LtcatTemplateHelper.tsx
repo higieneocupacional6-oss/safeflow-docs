@@ -568,7 +568,7 @@ export function LtcatTemplateHelper() {
                       <Badge
                         key={"calor-" + v}
                         variant="outline"
-                        className="font-mono text-xs py-1 px-2 cursor-pointer hover:bg-accent/10 transition-colors"
+                        className="font-mono text-xs py-1 px-2 cursor-pointer hover:bg-muted transition-colors"
                         onClick={() => handleCopyVar(v)}
                       >
                         {v}
@@ -634,7 +634,7 @@ export function LtcatTemplateHelper() {
                       <Badge
                         key={"vci-" + v}
                         variant="outline"
-                        className="font-mono text-xs py-1 px-2 cursor-pointer hover:bg-accent/10 transition-colors"
+                        className="font-mono text-xs py-1 px-2 cursor-pointer hover:bg-muted transition-colors"
                         onClick={() => handleCopyVar(v)}
                       >
                         {v}
@@ -694,7 +694,7 @@ export function LtcatTemplateHelper() {
                       <Badge
                         key={"vmb-" + v}
                         variant="outline"
-                        className="font-mono text-xs py-1 px-2 cursor-pointer hover:bg-accent/10 transition-colors"
+                        className="font-mono text-xs py-1 px-2 cursor-pointer hover:bg-muted transition-colors"
                         onClick={() => handleCopyVar(v)}
                       >
                         {v}
@@ -724,7 +724,7 @@ export function LtcatTemplateHelper() {
                 <li>
                   <Badge
                     variant="outline"
-                    className="font-mono cursor-pointer hover:bg-accent/10"
+                    className="font-mono cursor-pointer hover:bg-muted"
                     onClick={() => handleCopyVar("{{nen_medio}}")}
                   >
                     {"{{nen_medio}}"}
@@ -741,7 +741,7 @@ export function LtcatTemplateHelper() {
                 <li>
                   <Badge
                     variant="outline"
-                    className="font-mono cursor-pointer hover:bg-accent/10"
+                    className="font-mono cursor-pointer hover:bg-muted"
                     onClick={() => handleCopyVar("{{dose_media}}")}
                   >
                     {"{{dose_media}}"}
@@ -758,7 +758,7 @@ export function LtcatTemplateHelper() {
                 <li>
                   <Badge
                     variant="outline"
-                    className="font-mono cursor-pointer hover:bg-accent/10"
+                    className="font-mono cursor-pointer hover:bg-muted"
                     onClick={() => handleCopyVar("{{media_concentracao}}")}
                   >
                     {"{{media_concentracao}}"}
@@ -775,7 +775,7 @@ export function LtcatTemplateHelper() {
                 <li>
                   <Badge
                     variant="outline"
-                    className="font-mono cursor-pointer hover:bg-accent/10"
+                    className="font-mono cursor-pointer hover:bg-muted"
                     onClick={() => handleCopyVar("{{media_limite_tolerancia}}")}
                   >
                     {"{{media_limite_tolerancia}}"}
@@ -792,7 +792,7 @@ export function LtcatTemplateHelper() {
                 <li>
                   <Badge
                     variant="outline"
-                    className="font-mono cursor-pointer hover:bg-accent/10"
+                    className="font-mono cursor-pointer hover:bg-muted"
                     onClick={() => handleCopyVar("{{#componentes_resumo}}")}
                   >
                     {"{{#componentes_resumo}}…{{/componentes_resumo}}"}
@@ -811,7 +811,7 @@ export function LtcatTemplateHelper() {
                 <li>
                   <Badge
                     variant="outline"
-                    className="font-mono cursor-pointer hover:bg-accent/10"
+                    className="font-mono cursor-pointer hover:bg-muted"
                     onClick={() => handleCopyVar("{{#componentes_calculo}}")}
                   >
                     {"{{#componentes_calculo}}…{{/componentes_calculo}}"}
@@ -831,7 +831,7 @@ export function LtcatTemplateHelper() {
                 <li>
                   <Badge
                     variant="outline"
-                    className="font-mono cursor-pointer hover:bg-accent/10"
+                    className="font-mono cursor-pointer hover:bg-muted"
                     onClick={() => handleCopyVar("{{#exibir_media_resultados}}")}
                   >
                     {"{{#exibir_media_resultados}}…{{/exibir_media_resultados}}"}
@@ -851,7 +851,7 @@ export function LtcatTemplateHelper() {
                 <li>
                   <Badge
                     variant="outline"
-                    className="font-mono cursor-pointer hover:bg-accent/10"
+                    className="font-mono cursor-pointer hover:bg-muted"
                     onClick={() => handleCopyVar("{{#componentes_amostra}}")}
                   >
                     {"{{#componentes_amostra}}…{{/componentes_amostra}}"}
@@ -874,7 +874,7 @@ export function LtcatTemplateHelper() {
                 <li>
                   <Badge
                     variant="outline"
-                    className="font-mono cursor-pointer hover:bg-accent/10"
+                    className="font-mono cursor-pointer hover:bg-muted"
                     onClick={() => handleCopyVar("{{equipamento}}")}
                   >
                     {"{{equipamento}}"}
@@ -892,7 +892,7 @@ export function LtcatTemplateHelper() {
                 <li>
                   <Badge
                     variant="outline"
-                    className="font-mono cursor-pointer hover:bg-accent/10"
+                    className="font-mono cursor-pointer hover:bg-muted"
                     onClick={() => handleCopyVar("{{media_vci_aren}}")}
                   >
                     {"{{media_vci_aren}}"}
@@ -900,7 +900,7 @@ export function LtcatTemplateHelper() {
                   </Badge>{" "}
                   <Badge
                     variant="outline"
-                    className="font-mono cursor-pointer hover:bg-accent/10"
+                    className="font-mono cursor-pointer hover:bg-muted"
                     onClick={() => handleCopyVar("{{media_vci_vdvr}}")}
                   >
                     {"{{media_vci_vdvr}}"}
@@ -908,7 +908,7 @@ export function LtcatTemplateHelper() {
                   </Badge>{" "}
                   <Badge
                     variant="outline"
-                    className="font-mono cursor-pointer hover:bg-accent/10"
+                    className="font-mono cursor-pointer hover:bg-muted"
                     onClick={() => handleCopyVar("{{media_vmb_aren}}")}
                   >
                     {"{{media_vmb_aren}}"}
@@ -925,7 +925,7 @@ export function LtcatTemplateHelper() {
                 <li>
                   <Badge
                     variant="outline"
-                    className="font-mono cursor-pointer hover:bg-accent/10"
+                    className="font-mono cursor-pointer hover:bg-muted"
                     onClick={() => handleCopyVar("{{#exibir_media_vibracao_vci}}")}
                   >
                     {"{{#exibir_media_vibracao_vci}}…{{/exibir_media_vibracao_vci}}"}
@@ -933,7 +933,7 @@ export function LtcatTemplateHelper() {
                   </Badge>{" "}
                   <Badge
                     variant="outline"
-                    className="font-mono cursor-pointer hover:bg-accent/10"
+                    className="font-mono cursor-pointer hover:bg-muted"
                     onClick={() => handleCopyVar("{{#exibir_media_vibracao_vmb}}")}
                   >
                     {"{{#exibir_media_vibracao_vmb}}…{{/exibir_media_vibracao_vmb}}"}
@@ -989,7 +989,7 @@ export function LtcatTemplateHelper() {
                         <Badge
                           key={v + group.title}
                           variant="outline"
-                          className="font-mono text-xs py-1 px-2 cursor-pointer hover:bg-accent/10 transition-colors"
+                          className="font-mono text-xs py-1 px-2 cursor-pointer hover:bg-muted transition-colors"
                           onClick={() => handleCopyVar(v)}
                         >
                           {v}

@@ -63,7 +63,7 @@ export const env = {
   cookieSecure,
   cookieSameSite,
   sessionTtlHours: positiveInteger("SESSION_TTL_HOURS", 12),
-  loginMaxFailures: positiveInteger("LOGIN_MAX_FAILURES", 5),
+  loginMaxFailures: positiveInteger("LOGIN_MAX_FAILURES", 15),
   loginMaxFailuresWindowMinutes: positiveInteger("LOGIN_LOCK_MINUTES", 15),
   frontendDist,
   dataDir,

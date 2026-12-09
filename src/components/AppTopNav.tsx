@@ -98,11 +98,11 @@ export function AppTopNav({
                             isOn && "bg-primary/8 text-primary font-semibold",
                           )}
                         >
-                          <item.icon className={cn("mt-0.5 h-4 w-4 shrink-0", isOn ? "text-primary" : "text-muted-foreground")} />
+                          <item.icon className={cn("mt-0.5 h-4 w-4 shrink-0", isOn ? "text-primary" : "text-foreground/75")} />
                           <span className="min-w-0">
                             <span className="block leading-tight">{item.title}</span>
                             {item.description && (
-                              <span className="mt-0.5 block text-[11px] font-normal text-muted-foreground leading-snug">
+                              <span className="mt-0.5 block text-[11px] font-normal text-foreground/65 leading-snug">
                                 {item.description}
                               </span>
                             )}

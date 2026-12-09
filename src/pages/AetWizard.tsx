@@ -2856,7 +2856,7 @@ export default function AetWizard() {
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-7 w-7 text-accent hover:text-accent"
+                        className="h-7 w-7 text-foreground/80 hover:text-foreground"
                         title="Adicionar avaliação"
                         onClick={() => addAvaliacaoSetor(g.setor_id)}
                       >

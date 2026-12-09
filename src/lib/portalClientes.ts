@@ -5,6 +5,31 @@ import { apiRequest } from "@/lib/apiClient";
 import { publicAppBaseUrl, resolvePublicAppBaseUrl } from "@/lib/psicoLink";
 
 export const PORTAL_CHUNK_SIZE = 1024 * 1024; // 1 MiB por parte (seguro sob limite JSON 25mb)
+/** Máximo de PDFs por seleção (Gerar Link ou upload adicional). */
+export const PORTAL_MAX_ARQUIVOS = 8;
+
+export function isPortalPdfFile(file: File): boolean {
+  return file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+}
+
+/** Aceita só PDF e corta em PORTAL_MAX_ARQUIVOS; devolve avisos para toast. */
+export function selecionarPdfsPortal(files: FileList | File[] | null | undefined): {
+  arquivos: File[];
+  avisos: string[];
+} {
+  const avisos: string[] = [];
+  const list = Array.from(files || []);
+  const pdfs = list.filter((f) => {
+    if (isPortalPdfFile(f)) return true;
+    avisos.push(`Ignorado (não é PDF): ${f.name}`);
+    return false;
+  });
+  if (pdfs.length > PORTAL_MAX_ARQUIVOS) {
+    avisos.push(`Máximo de ${PORTAL_MAX_ARQUIVOS} PDFs por envio. Foram mantidos os ${PORTAL_MAX_ARQUIVOS} primeiros.`);
+    return { arquivos: pdfs.slice(0, PORTAL_MAX_ARQUIVOS), avisos };
+  }
+  return { arquivos: pdfs, avisos };
+}
 
 export const FRASES_MOTIVACIONAIS = [
   "Cuidar das pessoas é o melhor investimento de qualquer organização.",

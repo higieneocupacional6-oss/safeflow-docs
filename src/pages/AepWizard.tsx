@@ -1765,7 +1765,7 @@ export default function AepWizard() {
                     </p>
                   </div>
                   <div className="flex items-center gap-1">
-                    <Button variant="ghost" size="icon" className="h-7 w-7 text-accent hover:text-accent"
+                    <Button variant="ghost" size="icon" className="h-7 w-7 text-foreground/80 hover:text-foreground"
                       title="Adicionar avaliação" onClick={() => addAvaliacaoSetor(g.setor_id)}>
                       <Plus className="w-4 h-4" />
                     </Button>

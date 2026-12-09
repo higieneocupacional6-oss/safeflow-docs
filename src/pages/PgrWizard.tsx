@@ -1222,9 +1222,24 @@ export default function PgrWizard() {
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-3">
                       <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center"><Building2 className="w-5 h-5 text-primary" /></div>
-                      <div>
-                        <h3 className="font-semibold">{s.nome_setor}</h3>
-                        {s.ghe_ges && <p className="text-xs text-muted-foreground">GHE/GES: {s.ghe_ges}</p>}
+                      <div className="min-w-0 space-y-0.5">
+                        {s.ghe_ges ? (
+                          <>
+                            <h3 className="font-heading text-base font-semibold leading-snug tracking-tight text-foreground">
+                              <span className="mr-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-foreground/55">
+                                GHE/GES
+                              </span>
+                              {s.ghe_ges}
+                            </h3>
+                            <p className="text-sm font-semibold leading-snug text-foreground/80">
+                              {s.nome_setor}
+                            </p>
+                          </>
+                        ) : (
+                          <h3 className="font-heading text-base font-semibold leading-snug tracking-tight text-foreground">
+                            {s.nome_setor}
+                          </h3>
+                        )}
                       </div>
                     </div>
                     <div className="flex items-center gap-1">
