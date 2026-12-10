@@ -12,12 +12,19 @@ export const getPool = () => {
   if (!databaseConfigured()) return null;
   if (pool) return pool;
 
+  const poolOpts = {
+    ssl: ssl(),
+    max: env.pg.poolMax,
+    // Mais margem para saves LTCAT grandes (muitos riscos/avaliações).
+    connectionTimeoutMillis: 10_000,
+    idleTimeoutMillis: 30_000,
+    allowExitOnIdle: true,
+  } as const;
+
   pool = env.databaseUrl
     ? new Pool({
         connectionString: env.databaseUrl,
-        ssl: ssl(),
-        max: 10,
-        connectionTimeoutMillis: 5000,
+        ...poolOpts,
       })
     : new Pool({
         host: env.pg.host,
@@ -25,9 +32,7 @@ export const getPool = () => {
         user: env.pg.user,
         password: env.pg.password,
         database: env.pg.database,
-        ssl: ssl(),
-        max: 10,
-        connectionTimeoutMillis: 5000,
+        ...poolOpts,
       });
 
   pool.on("error", (error) => {

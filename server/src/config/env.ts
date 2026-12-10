@@ -85,6 +85,8 @@ export const env = {
     password: read("PGPASSWORD"),
     database: read("PGDATABASE"),
     sslMode,
+    /** Conexões simultâneas no pool (LTCAT com muitos saves). */
+    poolMax: positiveInteger("PGPOOL_MAX", 20),
   },
 };
 

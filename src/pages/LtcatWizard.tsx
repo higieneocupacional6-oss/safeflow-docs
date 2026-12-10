@@ -1063,6 +1063,8 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
   // 🛡️ Janela de supressão para evitar que o próprio save dispare a re-hidratação
   // via realtime (que reseta `riscos` e provoca loop de "salvando..." + perda de dados).
   const suppressReloadUntilRef = useRef(0);
+  /** Pareceres do risco em finalização — anexados à próxima operação de save. */
+  const pendingPareceresRef = useRef<Record<string, unknown>[]>([]);
   const [lastSavedAt, setLastSavedAt] = useState("");
   const [lastSaveMode, setLastSaveMode] = useState<"manual" | "auto" | null>(null);
   // Estado REAL da persistência no banco (não apenas da interface)
@@ -1832,7 +1834,8 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
         return;
       }
       finalItems = finalCalor.map((r, index) => ({
-        id: editingRiskId && index === 0 ? editingRiskId : crypto.randomUUID(),
+        // Mantém o id do resultado para não regenerar UUIDs a cada save.
+        id: r.id || (editingRiskId && index === 0 ? editingRiskId : crypto.randomUUID()),
         colaborador: r.colaborador,
         funcao_id: r.funcao_id,
         funcao_nome: r.funcao_nome,
@@ -1849,7 +1852,7 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
         return;
       }
       finalItems = finalVibracao.map((r, index) => ({
-        id: editingRiskId && index === 0 ? editingRiskId : crypto.randomUUID(),
+        id: r.id || (editingRiskId && index === 0 ? editingRiskId : crypto.randomUUID()),
         colaborador: r.colaborador,
         funcao_id: r.funcao_id,
         funcao_nome: r.funcao_nome,
@@ -1865,7 +1868,7 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
         return;
       }
       finalItems = finalComponentes.map((r, index) => ({
-        id: editingRiskId && index === 0 ? editingRiskId : crypto.randomUUID(),
+        id: r.id || (editingRiskId && index === 0 ? editingRiskId : crypto.randomUUID()),
         colaborador: r.colaborador,
         funcao_id: r.funcao_id,
         funcao_nome: r.funcao_nome,
@@ -1894,7 +1897,7 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
           return;
         }
         finalItems = finalResultados.map((r, index) => ({
-          id: editingRiskId && index === 0 ? editingRiskId : crypto.randomUUID(),
+          id: r.id || (editingRiskId && index === 0 ? editingRiskId : crypto.randomUUID()),
           colaborador: r.colaborador,
           funcao_id: r.funcao_id,
           funcao_nome: r.funcao_nome
@@ -1977,6 +1980,8 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
       return {
         ...riskBase,
         id: item.id,
+        // Cada avaliação tem sua própria linha epi_epc (unique por avaliacao_id).
+        epi_epc_id: "",
         items: [item],
         resultados_detalhados: (finalResultados || []).filter(owns),
         resultados_componentes: (finalComponentes || []).filter(owns),
@@ -1986,26 +1991,6 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
     });
 
     try {
-      // Parecer no mesmo fluxo do draft: falha aqui não pode virar rejeição solta.
-      if (empresaId && finalItems.length > 0) {
-        const pareceresPayload = finalItems.map((itemRow) => ({
-          empresa_id: empresaId,
-          setor_id: currentRiskSetor.id,
-          funcao_id: itemRow.funcao_id,
-          agente_id: riskForm.agente_id,
-          colaborador_nome: itemRow.colaborador || "",
-          parecer_tecnico: riskForm.parecer_tecnico,
-          aposentadoria_especial: riskForm.aposentadoria_especial,
-        }));
-        // Insalubridade espelha o LTCAT: salvar parecer no mesmo escopo
-        const tipoEscopoEscrita = tipoDocumento === "insalubridade" ? "ltcat" : tipoDocumento;
-        const { error: parecerError } = await supabase.from("ltcat_pareceres").upsert(
-          pareceresPayload.map(p => ({ ...p, tipo_documento: tipoEscopoEscrita })),
-          { onConflict: "empresa_id,setor_id,funcao_id,agente_id,colaborador_nome" }
-        );
-        if (parecerError) throw new Error(parecerError.message);
-      }
-
       const previousRiscos = riscos;
       const novoGes = (riskForm.funcoes_ges || "").trim();
       let nextRiscos: RiscoEntry[] = [];
@@ -2026,7 +2011,26 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
         nextRiscos = [...propagated, ...newRisks];
         setRiscos(nextRiscos);
       }
+
+      // Pareceres vão na mesma RPC do draft (sem round-trip extra antes do save).
+      const tipoEscopoEscrita = tipoDocumento === "insalubridade" ? "ltcat" : tipoDocumento;
+      const pareceresPayload =
+        empresaId && finalItems.length > 0
+          ? finalItems.map((itemRow) => ({
+              empresa_id: empresaId,
+              setor_id: currentRiskSetor.id,
+              funcao_id: itemRow.funcao_id,
+              agente_id: riskForm.agente_id,
+              colaborador_nome: itemRow.colaborador || "",
+              parecer_tecnico: riskForm.parecer_tecnico,
+              aposentadoria_especial: riskForm.aposentadoria_especial,
+              tipo_documento: tipoEscopoEscrita,
+            }))
+          : [];
+      pendingPareceresRef.current = pareceresPayload;
+
       const ack = await handleSaveDraft(true, { riscos: nextRiscos, step: 2 }, true);
+      pendingPareceresRef.current = [];
       if (ack === "failed") {
         setRiscos(previousRiscos);
         return;
@@ -3478,6 +3482,16 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
       const parsed = Number(String(value).replace(",", "."));
       return Number.isFinite(parsed) ? parsed : null;
     };
+    /** Evita INSERT...ON CONFLICT com o mesmo id duas vezes na mesma avaliação. */
+    const ensureUniqueRowIds = <T extends { id?: string }>(rows: T[]): T[] => {
+      const seen = new Set<string>();
+      return rows.map((row) => {
+        let id = String(row.id || "").trim();
+        if (!id || seen.has(id)) id = crypto.randomUUID();
+        seen.add(id);
+        return { ...row, id };
+      });
+    };
     const belongsToItem = (row: any, item: any, first: boolean) => {
       if (row?.id && row.id === item.id) return true;
       const rowPerson = buildPessoaFuncaoKey(row);
@@ -3548,16 +3562,16 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
         funcoes_ges: risk.funcoes_ges || "",
         tempo_coleta: risk.tempo_coleta || "",
         unidade_tempo_coleta: risk.unidade_tempo_coleta || "",
-        componentes: flattenComponentes(filter(risk.resultados_componentes)),
-        calor: filter(risk.resultados_calor).map((row, ordem) => ({
+        componentes: ensureUniqueRowIds(flattenComponentes(filter(risk.resultados_componentes))),
+        calor: ensureUniqueRowIds(filter(risk.resultados_calor).map((row, ordem) => ({
           ...row, id: row.id || crypto.randomUUID(),
           ordem,
           data_avaliacao: normalizeDateOnly(row.data_avaliacao || ""),
           ibutg_medido: asNumber(row.ibutg_resultado ?? row.ibutg_medido ?? row.exposicao ?? row.resultado_calor),
           ibutg_limite: asNumber(row.ibutg_limite ?? row.limite_tolerancia ?? row.limite_tolerancia_calor),
           m_kcal_h: asNumber(row.m_kcal_h),
-        })),
-        vibracao: filter(risk.resultados_vibracao).map((row, ordem) => ({
+        }))),
+        vibracao: ensureUniqueRowIds(filter(risk.resultados_vibracao).map((row, ordem) => ({
           ...row, id: row.id || crypto.randomUUID(),
           ordem,
           data_avaliacao: normalizeDateOnly(row.data_avaliacao || ""),
@@ -3566,24 +3580,24 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
           aren_limite: asNumber(row.aren_limite),
           vdvr_limite: asNumber(row.vdvr_limite),
           tempo_exposicao: row.tempo_exposicao || row.tempo_coleta || "",
-        })),
-        resultados: filter(risk.resultados_detalhados).map((row, ordem) => ({
+        }))),
+        resultados: ensureUniqueRowIds(filter(risk.resultados_detalhados).map((row, ordem) => ({
           ...row, id: row.id || crypto.randomUUID(),
           ordem,
           data_avaliacao: normalizeDateOnly(row.data_avaliacao || ""),
           resultado: asNumber(row.resultado),
           limite_tolerancia: asNumber(row.limite_tolerancia),
           dose_percentual: asNumber(row.dose_percentual),
-        })),
-        equipamentos: index === 0 ? (risk.equipamentos_avaliacao || []).map((row, ordem) => ({
+        }))),
+        equipamentos: ensureUniqueRowIds(index === 0 ? (risk.equipamentos_avaliacao || []).map((row, ordem) => ({
           ...row, id: row.id || crypto.randomUUID(),
           ordem,
           data_avaliacao: normalizeDateOnly(row.data_avaliacao || ""),
           data_calibracao: normalizeDateOnly(row.data_calibracao || ""),
-        })) : [],
+        })) : []),
         epi_epc: risk.epi_id || risk.epc_id || risk.epi_eficaz || risk.epc_eficaz ? {
-          // id vazio → RPC gera UUID; nunca reutilizar PK de outro GHE/setor.
-          id: risk.epi_epc_id || "",
+          // Sempre vazio: a RPC resolve por avaliacao_id (evita PK duplicada entre avaliações).
+          id: "",
           epi_id: risk.epi_id || "", epi_ca: risk.epi_ca || "",
           epi_atenuacao: risk.epi_atenuacao || "", epi_eficaz: risk.epi_eficaz || "",
           epc_id: risk.epc_id || "", epc_eficaz: risk.epc_eficaz || "",
@@ -3594,7 +3608,6 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
 
   const sendPendingOperation = async (operation: LtcatPendingOperation) => {
     if (!navigator.onLine) throw new Error("offline");
-    suppressReloadUntilRef.current = Math.max(suppressReloadUntilRef.current, Date.now() + 60_000);
 
     // Fronteira UUID/data: sanitiza patch e avaliações (inclui fila antiga inválida).
     const documentPatch = sanitizeLtcatDocumentPatch(operation.documentPatch || {});
@@ -3618,7 +3631,7 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
       if (insertError && !/duplicate|unique/i.test(insertError.message)) throw insertError;
     }
 
-    const { data, error } = await (supabase as any).rpc("save_ltcat_documento_v2", {
+    const rpcArgs = {
       _documento_id: operation.documentId,
       _empresa_id: operation.empresaId,
       _tipo_documento: operation.tipoDocumento,
@@ -3627,7 +3640,21 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
       _avaliacoes: avaliacoes,
       _delete_avaliacao_ids: operation.changes.deleteEvaluationIds,
       _delete_child_ids: operation.changes.deleteChildIds,
-    });
+      _pareceres: Array.isArray(operation.pareceres) ? operation.pareceres : [],
+    };
+    let { data, error } = await (supabase as any).rpc("save_ltcat_documento_v2", rpcArgs);
+    // Compat: banco ainda sem migration do 9º parâmetro (_pareceres).
+    if (error && /pareceres|Could not find the function|function.*does not exist|PGRST202/i.test(error.message || "")) {
+      const { _pareceres: _ignored, ...legacyArgs } = rpcArgs;
+      ({ data, error } = await (supabase as any).rpc("save_ltcat_documento_v2", legacyArgs));
+      if (!error && rpcArgs._pareceres.length > 0) {
+        const { error: parecerError } = await supabase.from("ltcat_pareceres").upsert(
+          rpcArgs._pareceres as any[],
+          { onConflict: "empresa_id,setor_id,funcao_id,agente_id,colaborador_nome" },
+        );
+        if (parecerError) console.warn("[LTCAT] pareceres pós-save:", parecerError.message);
+      }
+    }
     if (error) throw new Error(`Falha ao gravar avaliações: ${error.message}`);
     if (data?.conflict) {
       const { data: current } = await supabase
@@ -3730,6 +3757,7 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
     const key = pendingOperationKey(user.id, tipoDocumento, docId);
     const previous = await durableQueueRef.current.get(key);
     const needsSync = stableFingerprint(createLtcatPersistedSnapshot(snapshot)) !== lastSavedFingerprintRef.current || Boolean(previous?.needsSync);
+    const pareceresPendentes = pendingPareceresRef.current;
     const operation = createPendingOperation({
       userId: user.id,
       documentId: docId,
@@ -3741,6 +3769,7 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
       documentPatch,
       changes: diffLtcatEvaluations(evaluations, evaluationBaselineRef.current, explicitDeletedEvaluationIdsRef.current),
       evaluations,
+      pareceres: pareceresPendentes.length > 0 ? pareceresPendentes : previous?.pareceres,
       snapshot,
       snapshotFingerprint,
       databaseSnapshot,
@@ -3778,9 +3807,6 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
     }
 
     isPersistingRef.current = true;
-    // Suprime re-hidratações realtime/foco até ~5s após o save terminar,
-    // tempo suficiente para os eventos de delete/insert ecoarem sem disparar reload.
-    suppressReloadUntilRef.current = Date.now() + 60_000;
     setSavingDraft(true);
     setSaveState(navigator.onLine ? "saving" : "offline");
     setSaveError("");
@@ -3790,7 +3816,10 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
         ? pendingOperationKey(user.id, tipoDocumento, currentDraftIdRef.current)
         : "";
       const staged = pendingKey ? await durableQueueRef.current.get(pendingKey) : null;
-      const operation = canReusePendingOperation(staged, stableFingerprint(snapshot))
+      const canReuse =
+        canReusePendingOperation(staged, stableFingerprint(snapshot))
+        && pendingPareceresRef.current.length === 0;
+      const operation = canReuse
         ? staged as LtcatPendingOperation
         : await stagePendingSnapshot(snapshot);
       const docId = operation.documentId;
@@ -4866,18 +4895,24 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
               {step < steps.length - 1 && (
                 <Button
                   onClick={async () => {
-                    // 🔒 Só avança APÓS confirmação de gravação no banco.
+                    // Grava e avança: confirmed ou queued (fila local + sync em background).
+                    // Conflict/failed bloqueiam para não perder dados na emissão.
                     if (empresaId) {
                       if (isEditMode && !docLoaded) {
                         toast.error("Aguarde o documento terminar de carregar antes de avançar.");
                         return;
                       }
                       const ack = await handleSaveDraft(true);
-                      if (ack !== "confirmed") {
-                        if (ack === "queued" || ack === "conflict") {
-                          toast.info("Aguardando confirmação do banco. Seus dados foram mantidos nesta tela.");
-                        }
+                      if (ack === "failed") {
+                        toast.error("Não foi possível salvar. Corrija o erro antes de avançar.");
                         return;
+                      }
+                      if (ack === "conflict") {
+                        toast.info("Há uma versão mais recente no banco. Revise antes de avançar.");
+                        return;
+                      }
+                      if (ack === "queued") {
+                        toast.info("Avançando — a sincronização continua em segundo plano.");
                       }
                     }
                     setStep(step + 1);

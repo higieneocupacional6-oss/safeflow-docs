@@ -17,6 +17,8 @@ export type LtcatPendingOperation = {
   documentPatch: Record<string, unknown>;
   changes: LtcatIncrementalChanges;
   evaluations: LtcatSerializedEvaluation[];
+  /** Pareceres do risco em edição — gravados na mesma RPC do draft. */
+  pareceres?: Record<string, unknown>[];
   snapshot: Record<string, unknown>;
   snapshotFingerprint?: string;
   databaseSnapshot?: Record<string, unknown>;

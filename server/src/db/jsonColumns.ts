@@ -47,7 +47,7 @@ export const toJsonbParam = (value: unknown): string | null => {
 /** Argumentos RPC conhecidos que são jsonb (não uuid[]/text[]). */
 const RPC_JSONB_ARGS: Record<string, ReadonlySet<string>> = {
   update_shared_record: new Set(["_patch"]),
-  save_ltcat_documento_v2: new Set(["_avaliacoes", "_delete_child_ids", "_document_patch"]),
+  save_ltcat_documento_v2: new Set(["_avaliacoes", "_delete_child_ids", "_document_patch", "_pareceres"]),
   sync_ltcat_avaliacoes: new Set(["_avaliacoes"]),
   psico_submit_resposta: new Set(["_payload"]),
   psico_get_public_link: new Set(),
