@@ -10,6 +10,7 @@ import { adminDatabaseRouter } from "./routes/adminDatabase.js";
 import { aiRouter } from "./routes/ai.js";
 import { aiDiagnosticsRouter } from "./routes/aiDiagnostics.js";
 import { authRouter } from "./routes/auth.js";
+import { cnpjRouter } from "./routes/cnpj.js";
 import { dataRouter } from "./routes/data.js";
 import { filesRouter } from "./routes/files.js";
 import { healthRouter } from "./routes/health.js";
@@ -35,6 +36,7 @@ export const createApp = () => {
   app.use(attachAuth);
   app.use(healthRouter);
   app.use(authRouter);
+  app.use(cnpjRouter);
   app.use(dataRouter);
   app.use(rpcRouter);
   app.use(filesRouter);

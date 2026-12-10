@@ -18,8 +18,29 @@ import {
 } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { apiRequest } from "@/lib/apiClient";
 import { conflictMessage, updateWithVersion } from "@/lib/concurrency";
 import { getGrauRiscoByCnae } from "@/lib/cnaeGrauRisco";
+
+type CnpjApiData = {
+  razao_social?: string;
+  nome_fantasia?: string;
+  cnae_fiscal?: string;
+  cnae_fiscal_descricao?: string;
+  endereco?: string;
+  logradouro?: string;
+  numero?: string;
+  bairro?: string;
+  municipio?: string;
+  uf?: string;
+  cep?: string;
+};
+
+const buscarCnpjApi = async (digits: string) => {
+  const result = await apiRequest<{ data: CnpjApiData }>(`/api/cnpj/${digits}`);
+  if (!result?.data?.razao_social) throw new Error("CNPJ sem dados cadastrais.");
+  return result.data;
+};
 
 interface Contato {
   id?: string;
@@ -180,22 +201,24 @@ export function EmpresaModal({ open, onOpenChange, onSaved, empresa }: EmpresaMo
     }
     setLoading(true);
     try {
-      const res = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${clean}`);
-      if (!res.ok) throw new Error();
-      const d = await res.json();
-      const cnae = `${d.cnae_fiscal || ""} - ${d.cnae_fiscal_descricao || ""}`;
-      const grau = getGrauRiscoByCnae(String(d.cnae_fiscal || ""));
+      const d = await buscarCnpjApi(clean);
+      const cnaeCode = String(d.cnae_fiscal || "").replace(/\D/g, "");
+      const cnae = [cnaeCode, d.cnae_fiscal_descricao].filter(Boolean).join(" - ");
+      const grau = getGrauRiscoByCnae(cnaeCode);
+      const endereco =
+        d.endereco ||
+        `${d.logradouro || ""}, ${d.numero || ""} - ${d.bairro || ""} - ${d.municipio || ""}/${d.uf || ""} - CEP ${d.cep || ""}`;
       setForm((prev) => ({
         ...prev,
         razao_social: d.razao_social || "",
         nome_fantasia: d.nome_fantasia || "",
         cnae_principal: cnae,
         grau_risco: grau,
-        endereco: `${d.logradouro || ""}, ${d.numero || ""} - ${d.bairro || ""} - ${d.municipio || ""}/${d.uf || ""} - CEP ${d.cep || ""}`,
+        endereco,
       }));
       toast.success("Dados carregados!");
-    } catch {
-      toast.error("Erro ao buscar CNPJ");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Erro ao buscar CNPJ");
     } finally {
       setLoading(false);
     }
@@ -209,13 +232,11 @@ export function EmpresaModal({ open, onOpenChange, onSaved, empresa }: EmpresaMo
     }
     setLoadingContratante(true);
     try {
-      const res = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${clean}`);
-      if (!res.ok) throw new Error();
-      const d = await res.json();
+      const d = await buscarCnpjApi(clean);
       update("nome_contratante", d.razao_social || d.nome_fantasia || "");
       toast.success("Contratante encontrada!");
-    } catch {
-      toast.error("Erro ao buscar CNPJ da contratante");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Erro ao buscar CNPJ da contratante");
     } finally {
       setLoadingContratante(false);
     }
