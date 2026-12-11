@@ -170,14 +170,15 @@ export default function PcmsoWizard() {
   const [generatedFileName, setGeneratedFileName] = useState<string>("");
   const [savedFilePath, setSavedFilePath] = useState<string>("");
 
-  const { data: templates = [] } = useQuery({
+  const { data: templatesRaw = [] } = useQuery({
     queryKey: ["templates-pcmso"],
     queryFn: async () => {
       const { data, error } = await supabase.from("templates").select("id,title,file_path").order("title");
       if (error) throw error;
-      return data;
+      return asArray<any>(data);
     },
   });
+  const templates = asArray<any>(templatesRaw);
 
   const { data: setoresEmpresaRaw = [] } = useQuery({
     queryKey: ["setores-empresa-pcmso", empresaId, contratoId],
@@ -387,11 +388,11 @@ export default function PcmsoWizard() {
 
   // ============ Step transitions with copy modals ============
   const tryGoToEpi = async () => {
-    if (epiBlocos.length === 0) { setAskEpi(true); return; }
+    if (asArray(epiBlocos).length === 0) { setAskEpi(true); return; }
     await goToStep(2);
   };
   const tryGoToTrein = async () => {
-    if (treinBlocos.length === 0) { setAskTrein(true); return; }
+    if (asArray(treinBlocos).length === 0) { setAskTrein(true); return; }
     await goToStep(3);
   };
 
@@ -467,7 +468,7 @@ export default function PcmsoWizard() {
     <div className="flex items-center justify-center py-20"><Loader2 className="w-6 h-6 animate-spin text-muted-foreground" /></div>
   );
 
-  const activeSetor = activeSetorIdx !== null ? setores[activeSetorIdx] : null;
+  const activeSetor = activeSetorIdx !== null ? asArray(setores)[activeSetorIdx] : null;
 
   // ============ STEP 1.5 — Detalhe do setor ============
   if (step === 1 && activeSetor && activeSetorIdx !== null) {
@@ -524,11 +525,11 @@ export default function PcmsoWizard() {
               <h3 className="font-heading font-semibold">Revisões</h3>
               <Button size="sm" variant="outline" onClick={addRevisao}><Plus className="w-4 h-4 mr-1" />Adicionar Revisão</Button>
             </div>
-            {revisoes.length === 0 ? (
+            {asArray(revisoes).length === 0 ? (
               <p className="text-sm text-muted-foreground">Nenhuma revisão adicionada.</p>
             ) : (
               <div className="space-y-3">
-                {revisoes.map((r, i) => (
+                {asArray(revisoes).map((r, i) => (
                   <div key={i} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end p-3 rounded-md border border-border">
                     <div className="md:col-span-2"><Label className="text-xs">Revisão</Label><Input value={r.revisao} onChange={(e) => updateRevisao(i, { revisao: e.target.value })} /></div>
                     <div className="md:col-span-2"><Label className="text-xs">Data</Label><Input type="date" value={r.data} onChange={(e) => updateRevisao(i, { data: e.target.value })} /></div>
@@ -555,7 +556,7 @@ export default function PcmsoWizard() {
             <h3 className="font-heading font-semibold">Setores da empresa</h3>
             <p className="text-xs text-muted-foreground">Clique em um setor para dimensionar agentes e exames</p>
           </div>
-          {setores.length === 0 ? (
+          {asArray(setores).length === 0 ? (
             <div className="glass-card rounded-xl p-12 text-center">
               <p className="text-muted-foreground">Nenhum setor cadastrado para esta empresa.</p>
               <Button variant="outline" className="mt-4" onClick={() => navigate("/setores-funcoes")}>Ir para Setores e Funções</Button>
@@ -564,9 +565,9 @@ export default function PcmsoWizard() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {(() => {
                 const gheMap: Record<string, string> = {};
-                (setoresEmpresa as any[]).forEach((x: any) => { gheMap[x.id] = x.ghe_ges || ""; });
-                const ordered = setores
-                  .map((s, i) => ({ s, i, ghe: (s.setor_id && gheMap[s.setor_id]) || "" }))
+                setoresEmpresa.forEach((x: any) => { gheMap[x.id] = x.ghe_ges || ""; });
+                const ordered = asArray(setores)
+                  .map((s, i) => ({ s: normalizePcmsoSetor(s), i, ghe: (s.setor_id && gheMap[s.setor_id]) || "" }))
                   .sort((a, b) => gesOrder(a.ghe) - gesOrder(b.ghe));
                 return ordered.map(({ s, i, ghe }) => (
                 <div key={i} className="text-left p-4 rounded-xl border border-border hover:border-accent hover:bg-accent/5 transition-colors">
@@ -610,7 +611,7 @@ export default function PcmsoWizard() {
             <p className="text-xs text-muted-foreground">Vincule EPIs às funções da empresa</p>
           </div>
 
-          {epiBlocos.length === 0 ? (
+          {asArray(epiBlocos).length === 0 ? (
             <Card className="p-12 text-center">
               <p className="text-muted-foreground">Nenhum bloco de funções cadastrado.</p>
               <Button className="mt-4" onClick={() => setEpiBlocos([emptyEpiBloco()])}><Plus className="w-4 h-4 mr-1" /> Adicionar bloco</Button>
@@ -684,7 +685,8 @@ export default function PcmsoWizard() {
                     </div>
                   </div>
                 </Card>
-              ))}
+                );
+              })}
               <Button variant="outline" onClick={() => patchEpiBlocos((arr) => [...arr, emptyEpiBloco()])}>
                 <Plus className="w-4 h-4 mr-1" /> Adicionar bloco
               </Button>
@@ -706,7 +708,7 @@ export default function PcmsoWizard() {
             <p className="text-xs text-muted-foreground">Vincule treinamentos às funções</p>
           </div>
 
-          {treinBlocos.length === 0 ? (
+          {asArray(treinBlocos).length === 0 ? (
             <Card className="p-12 text-center">
               <p className="text-muted-foreground">Nenhum treinamento adicionado.</p>
               <Button className="mt-4" onClick={() => setTreinBlocos([emptyTreinBloco()])}><Plus className="w-4 h-4 mr-1" /> Treinamento</Button>
@@ -802,7 +804,7 @@ export default function PcmsoWizard() {
                   </tr>
                 </thead>
                 <tbody>
-                  {cronograma.length === 0 && (
+                  {asArray(cronograma).length === 0 && (
                     <tr><td colSpan={7} className="text-center py-8 text-muted-foreground">Nenhuma ação. Clique em "Adicionar ação" abaixo.</td></tr>
                   )}
                   {asArray(cronograma).map((c, ci) => (

@@ -215,22 +215,21 @@ export async function buildSetoresFromEmpresa(empresaId: string, contratoId?: st
   let setoresQ = supabase.from("setores").select("id,nome_setor").order("nome_setor");
   if (contratoId) setoresQ = setoresQ.eq("contrato_id", contratoId);
   else setoresQ = setoresQ.eq("empresa_id", empresaId);
-  const [{ data: setores = [] }, { data: funcoes = [] }] = await Promise.all([
+  const [{ data: setoresData }, { data: funcoesData }] = await Promise.all([
     setoresQ,
     supabase.from("funcoes").select("setor_id,nome_funcao"),
   ]);
+  const setores = asArray<any>(setoresData);
+  const funcoes = asArray<any>(funcoesData);
   const funcMap: Record<string, string[]> = {};
-  (funcoes as any[]).forEach((f) => {
+  funcoes.forEach((f) => {
     funcMap[f.setor_id] = funcMap[f.setor_id] || [];
     funcMap[f.setor_id].push(f.nome_funcao);
   });
-  return (setores as any[]).map((s) => ({
+  return setores.map((s) => normalizePcmsoSetor({
     setor_id: s.id,
     nome_setor: s.nome_setor,
     funcoes: (funcMap[s.id] || []).join(", "),
-    agentes_fisicos: [], agentes_quimicos: [], agentes_biologicos: [],
-    agentes_ergonomicos: [], agentes_acidentes: [], agentes_psicossociais: [],
-    exames: [],
   }));
 }
 
