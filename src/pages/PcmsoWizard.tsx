@@ -37,6 +37,8 @@ import {
   copyPgrEpiBlocos, copyPgrTreinBlocos,
   copyPgrSnapshotIntoSetores, buildSetoresFromEmpresa,
   asArray, hydratePcmsoDocument, normalizePcmsoSetor,
+  normalizePcmsoEpiBloco, normalizePcmsoTreinBloco,
+  normalizePcmsoCronoItem, normalizePcmsoRevisao,
 } from "@/lib/copyPgrToPcmso";
 import { conflictMessage, updateWithVersion } from "@/lib/concurrency";
 import { gesOrder } from "@/lib/sortGes";
@@ -84,6 +86,23 @@ export default function PcmsoWizard() {
   const [cronograma, setCronograma] = useState<PcmsoCronoItem[]>([]);
   const [rowVersion, setRowVersion] = useState(1);
 
+  /** Garante array + shape normalizado em todo updater (evita .map/.filter em jsonb inválido). */
+  const patchEpiBlocos = (fn: (prev: PcmsoEpiBloco[]) => PcmsoEpiBloco[]) => {
+    setEpiBlocos((prev) => asArray(fn(asArray(prev).map(normalizePcmsoEpiBloco))).map(normalizePcmsoEpiBloco));
+  };
+  const patchTreinBlocos = (fn: (prev: PcmsoTreinBloco[]) => PcmsoTreinBloco[]) => {
+    setTreinBlocos((prev) => asArray(fn(asArray(prev).map(normalizePcmsoTreinBloco))).map(normalizePcmsoTreinBloco));
+  };
+  const patchCronograma = (fn: (prev: PcmsoCronoItem[]) => PcmsoCronoItem[]) => {
+    setCronograma((prev) => asArray(fn(asArray(prev).map(normalizePcmsoCronoItem))).map(normalizePcmsoCronoItem));
+  };
+  const patchRevisoes = (fn: (prev: PcmsoRevisao[]) => PcmsoRevisao[]) => {
+    setRevisoes((prev) => asArray(fn(asArray(prev).map(normalizePcmsoRevisao))).map(normalizePcmsoRevisao));
+  };
+  const patchSetores = (fn: (prev: PcmsoSetor[]) => PcmsoSetor[]) => {
+    setSetores((prev) => asArray(fn(asArray(prev).map(normalizePcmsoSetor))).map(normalizePcmsoSetor));
+  };
+
   // Modals
   const [askEpi, setAskEpi] = useState(false);
   const [askTrein, setAskTrein] = useState(false);
@@ -116,7 +135,7 @@ export default function PcmsoWizard() {
         .map((d: any) => ({
           id: d.id,
           empresa_nome: d.empresas?.razao_social || "(Sem nome)",
-          itens: (Array.isArray(d.cronograma) ? d.cronograma : []) as PcmsoCronoItem[],
+          itens: asArray<any>(d.cronograma).map(normalizePcmsoCronoItem),
           updated_at: d.updated_at,
         }))
         .filter((x: any) => x.itens.length > 0);
@@ -136,7 +155,7 @@ export default function PcmsoWizard() {
       ...(JSON.parse(JSON.stringify(c)) as PcmsoCronoItem),
       id: crypto.randomUUID(),
     }));
-    setCronograma(arr => (modo === "replace" ? copia : [...arr, ...copia]));
+    patchCronograma(arr => (modo === "replace" ? copia : [...arr, ...copia]));
     setBuscarCronoOpen(false);
     toast.success(`${copia.length} ação(ões) copiada(s) de ${modelo.empresa_nome}`);
   };
@@ -222,15 +241,22 @@ export default function PcmsoWizard() {
   useEffect(() => {
     if (funcoesEmpresa.length === 0) return;
     const validas = new Set(funcoesEmpresa.map((f: any) => f.id));
-    const prune = <T extends { funcao_ids: string[] }>(arr: T[]) => {
-      const next = arr.map((b) => {
+    setEpiBlocos((prev) => {
+      const base = asArray(prev).map(normalizePcmsoEpiBloco);
+      const next = base.map((b) => {
         const ids = asArray<string>(b.funcao_ids).filter((id) => validas.has(id));
-        return ids.length === asArray<string>(b.funcao_ids).length ? b : { ...b, funcao_ids: ids };
+        return ids.length === b.funcao_ids.length ? b : { ...b, funcao_ids: ids };
       });
-      return JSON.stringify(next) === JSON.stringify(arr) ? arr : next;
-    };
-    setEpiBlocos((prev) => prune(prev));
-    setTreinBlocos((prev) => prune(prev));
+      return JSON.stringify(next) === JSON.stringify(base) ? prev : next;
+    });
+    setTreinBlocos((prev) => {
+      const base = asArray(prev).map(normalizePcmsoTreinBloco);
+      const next = base.map((b) => {
+        const ids = asArray<string>(b.funcao_ids).filter((id) => validas.has(id));
+        return ids.length === b.funcao_ids.length ? b : { ...b, funcao_ids: ids };
+      });
+      return JSON.stringify(next) === JSON.stringify(base) ? prev : next;
+    });
   }, [funcoesEmpresa]);
 
 
@@ -314,11 +340,11 @@ export default function PcmsoWizard() {
       crea, cargo,
       vigencia_inicio: vigenciaInicio || null,
       vigencia_fim: vigenciaFim || null,
-      revisoes,
-      setores_snapshot: setores,
-      epi_blocos: epiBlocos,
-      treinamento_blocos: treinBlocos,
-      cronograma,
+      revisoes: asArray(revisoes).map(normalizePcmsoRevisao),
+      setores_snapshot: asArray(setores).map(normalizePcmsoSetor),
+      epi_blocos: asArray(epiBlocos).map(normalizePcmsoEpiBloco),
+      treinamento_blocos: asArray(treinBlocos).map(normalizePcmsoTreinBloco),
+      cronograma: asArray(cronograma).map(normalizePcmsoCronoItem),
       current_step: opts?.newStep ?? step,
       ...(opts?.extra || {}),
     };
@@ -373,7 +399,7 @@ export default function PcmsoWizard() {
     setAskEpi(false);
     if (yes && empresaId) {
       const copied = await copyPgrEpiBlocos(empresaId, contratoId);
-      setEpiBlocos(copied.length ? copied : [emptyEpiBloco()]);
+      setEpiBlocos(copied.length ? copied.map(normalizePcmsoEpiBloco) : [emptyEpiBloco()]);
     } else {
       setEpiBlocos([emptyEpiBloco()]);
     }
@@ -383,7 +409,7 @@ export default function PcmsoWizard() {
     setAskTrein(false);
     if (yes && empresaId) {
       const copied = await copyPgrTreinBlocos(empresaId, contratoId);
-      setTreinBlocos(copied.length ? copied : [emptyTreinBloco()]);
+      setTreinBlocos(copied.length ? copied.map(normalizePcmsoTreinBloco) : [emptyTreinBloco()]);
     } else {
       setTreinBlocos([emptyTreinBloco()]);
     }
@@ -391,14 +417,14 @@ export default function PcmsoWizard() {
   };
 
   // ============ Revisões ============
-  const addRevisao = () => setRevisoes((r) => [...r, { revisao: String(r.length + 1), data: "", motivo: "", responsavel: "" }]);
+  const addRevisao = () => patchRevisoes((r) => [...r, { revisao: String(r.length + 1), data: "", motivo: "", responsavel: "" }]);
   const updateRevisao = (i: number, patch: Partial<PcmsoRevisao>) =>
-    setRevisoes((r) => r.map((x, idx) => (idx === i ? { ...x, ...patch } : x)));
-  const removeRevisao = (i: number) => setRevisoes((r) => r.filter((_, idx) => idx !== i));
+    patchRevisoes((r) => r.map((x, idx) => (idx === i ? { ...x, ...patch } : x)));
+  const removeRevisao = (i: number) => patchRevisoes((r) => r.filter((_, idx) => idx !== i));
 
   // ============ Setor ============
   const updateSetor = (i: number, patch: Partial<PcmsoSetor>) =>
-    setSetores((s) => s.map((x, idx) => (idx === i ? { ...x, ...patch } : x)));
+    patchSetores((s) => s.map((x, idx) => (idx === i ? { ...x, ...patch } : x)));
 
   // ============ Funções multi-select ============
   const FuncoesMultiSelect = ({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) => {
@@ -552,7 +578,7 @@ export default function PcmsoWizard() {
                       <div className="flex items-center gap-2 mt-1.5 flex-wrap">
                         <Badge variant="outline" className="text-xs">{asArray(s.exames).length} exames</Badge>
                         <Badge variant="outline" className="text-xs">
-                          {AGENT_FIELDS.reduce((sum, a) => sum + (s[a.key] as string[]).length, 0)} agentes
+                          {AGENT_FIELDS.reduce((sum, a) => sum + asArray(s[a.key]).length, 0)} agentes
                         </Badge>
                       </div>
                     </button>
@@ -591,18 +617,19 @@ export default function PcmsoWizard() {
             </Card>
           ) : (
             <div className="space-y-4">
-              {epiBlocos.map((b, bi) => {
-                const funcaoIds = asArray<string>(b.funcao_ids);
-                const epis = asArray<typeof b.epis[number]>(b.epis);
+              {asArray(epiBlocos).map((b, bi) => {
+                const bloco = normalizePcmsoEpiBloco(b);
+                const funcaoIds = bloco.funcao_ids;
+                const epis = bloco.epis;
                 return (
-                <Card key={b.id} className="p-5 space-y-4">
+                <Card key={bloco.id} className="p-5 space-y-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex-1">
                       <Label className="text-xs font-bold uppercase">Funções *</Label>
                       <div className="mt-1">
                         <FuncoesMultiSelect
                           value={funcaoIds}
-                          onChange={(v) => setEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, funcao_ids: v } : x))}
+                          onChange={(v) => patchEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, funcao_ids: v } : x))}
                         />
                       </div>
                       {funcaoIds.length > 0 && (
@@ -610,7 +637,7 @@ export default function PcmsoWizard() {
                       )}
                     </div>
                     <Button variant="ghost" size="icon" className="text-destructive"
-                      onClick={() => setEpiBlocos((arr) => arr.filter((_, i) => i !== bi))}>
+                      onClick={() => patchEpiBlocos((arr) => arr.filter((_, i) => i !== bi))}>
                       <Trash2 className="w-4 h-4" />
                     </Button>
                   </div>
@@ -619,7 +646,7 @@ export default function PcmsoWizard() {
                     <div className="flex items-center justify-between mb-2">
                       <h4 className="text-sm font-semibold">EPIs vinculados</h4>
                       <Button variant="outline" size="sm"
-                        onClick={() => setEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, epis: [...asArray(x.epis), emptyEpiItem()] } : x))}>
+                        onClick={() => patchEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, epis: [...x.epis, emptyEpiItem()] } : x))}>
                         <Plus className="w-4 h-4 mr-1" /> EPI
                       </Button>
                     </div>
@@ -629,17 +656,17 @@ export default function PcmsoWizard() {
                           <div>
                             <Label className="text-xs">Nome do EPI</Label>
                             <Input className="mt-1" value={it.nome_epi}
-                              onChange={(e) => setEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, epis: asArray(x.epis).map((y, j) => j === ii ? { ...y, nome_epi: e.target.value } : y) } : x))} />
+                              onChange={(e) => patchEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, epis: x.epis.map((y, j) => j === ii ? { ...y, nome_epi: e.target.value } : y) } : x))} />
                           </div>
                           <div>
                             <Label className="text-xs">Número CA</Label>
                             <Input className="mt-1" value={it.ca}
-                              onChange={(e) => setEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, epis: asArray(x.epis).map((y, j) => j === ii ? { ...y, ca: e.target.value } : y) } : x))} />
+                              onChange={(e) => patchEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, epis: x.epis.map((y, j) => j === ii ? { ...y, ca: e.target.value } : y) } : x))} />
                           </div>
                           <div>
                             <Label className="text-xs">Classificação do uso</Label>
                             <Select value={it.uso}
-                              onValueChange={(v) => setEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, epis: asArray(x.epis).map((y, j) => j === ii ? { ...y, uso: v } : y) } : x))}>
+                              onValueChange={(v) => patchEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, epis: x.epis.map((y, j) => j === ii ? { ...y, uso: v } : y) } : x))}>
                               <SelectTrigger className="mt-1"><SelectValue placeholder="Selecione" /></SelectTrigger>
                               <SelectContent>
                                 <SelectItem value="Contínuo">Contínuo</SelectItem>
@@ -649,7 +676,7 @@ export default function PcmsoWizard() {
                             </Select>
                           </div>
                           <Button variant="ghost" size="icon" className="text-destructive"
-                            onClick={() => setEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, epis: x.epis.filter((_, j) => j !== ii) } : x))}>
+                            onClick={() => patchEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, epis: x.epis.filter((_, j) => j !== ii) } : x))}>
                             <Trash2 className="w-4 h-4" />
                           </Button>
                         </div>
@@ -658,7 +685,7 @@ export default function PcmsoWizard() {
                   </div>
                 </Card>
               ))}
-              <Button variant="outline" onClick={() => setEpiBlocos((arr) => [...arr, emptyEpiBloco()])}>
+              <Button variant="outline" onClick={() => patchEpiBlocos((arr) => [...arr, emptyEpiBloco()])}>
                 <Plus className="w-4 h-4 mr-1" /> Adicionar bloco
               </Button>
             </div>
@@ -691,16 +718,17 @@ export default function PcmsoWizard() {
             </Card>
           ) : (
             <div className="space-y-4">
-              {treinBlocos.map((b, bi) => {
-                const tSel = (catTreinamentos as any[]).find(t => t.id === b.treinamento_id);
-                const funcaoIds = asArray<string>(b.funcao_ids);
+              {asArray(treinBlocos).map((b, bi) => {
+                const bloco = normalizePcmsoTreinBloco(b);
+                const tSel = (catTreinamentos as any[]).find(t => t.id === bloco.treinamento_id);
+                const funcaoIds = bloco.funcao_ids;
                 return (
-                  <Card key={b.id} className="p-5 space-y-4">
+                  <Card key={bloco.id} className="p-5 space-y-4">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-3">
                         <div>
                           <Label className="text-xs font-bold uppercase">Treinamento *</Label>
-                          <Select value={b.treinamento_id || ""} onValueChange={(v) => setTreinBlocos(arr => arr.map((x, i) => i === bi ? { ...x, treinamento_id: v } : x))}>
+                          <Select value={bloco.treinamento_id || ""} onValueChange={(v) => patchTreinBlocos(arr => arr.map((x, i) => i === bi ? { ...x, treinamento_id: v } : x))}>
                             <SelectTrigger className="mt-1">
                               <SelectValue placeholder={(catTreinamentos as any[]).length === 0 ? "Nenhum treinamento cadastrado" : "Selecione um treinamento"} />
                             </SelectTrigger>
@@ -719,7 +747,7 @@ export default function PcmsoWizard() {
                         <div>
                           <Label className="text-xs font-bold uppercase">Funções Vinculadas *</Label>
                           <div className="mt-1">
-                            <FuncoesMultiSelect value={funcaoIds} onChange={(v) => setTreinBlocos(arr => arr.map((x, i) => i === bi ? { ...x, funcao_ids: v } : x))} />
+                            <FuncoesMultiSelect value={funcaoIds} onChange={(v) => patchTreinBlocos(arr => arr.map((x, i) => i === bi ? { ...x, funcao_ids: v } : x))} />
                           </div>
                           {funcaoIds.length > 0 && (
                             <p className="text-xs text-muted-foreground mt-1.5">{funcoesNomes(funcaoIds)}</p>
@@ -727,14 +755,14 @@ export default function PcmsoWizard() {
                         </div>
                       </div>
                       <Button variant="ghost" size="icon" className="text-destructive"
-                        onClick={() => setTreinBlocos((arr) => arr.filter((_, i) => i !== bi))}>
+                        onClick={() => patchTreinBlocos((arr) => arr.filter((_, i) => i !== bi))}>
                         <Trash2 className="w-4 h-4" />
                       </Button>
                     </div>
                   </Card>
                 );
               })}
-              <Button variant="outline" onClick={() => setTreinBlocos((arr) => [...arr, emptyTreinBloco()])}>
+              <Button variant="outline" onClick={() => patchTreinBlocos((arr) => [...arr, emptyTreinBloco()])}>
                 <Plus className="w-4 h-4 mr-1" /> Treinamento
               </Button>
             </div>
@@ -777,14 +805,14 @@ export default function PcmsoWizard() {
                   {cronograma.length === 0 && (
                     <tr><td colSpan={7} className="text-center py-8 text-muted-foreground">Nenhuma ação. Clique em "Adicionar ação" abaixo.</td></tr>
                   )}
-                  {cronograma.map((c, ci) => (
+                  {asArray(cronograma).map((c, ci) => (
                     <tr key={c.id} className="border-b align-top">
-                      <td className="p-2"><Input value={c.item} onChange={(e) => setCronograma(arr => arr.map((x, i) => i === ci ? { ...x, item: e.target.value } : x))} placeholder="01" /></td>
-                      <td className="p-2"><Textarea rows={2} value={c.acao} onChange={(e) => setCronograma(arr => arr.map((x, i) => i === ci ? { ...x, acao: e.target.value } : x))} /></td>
-                      <td className="p-2"><Input value={c.responsavel} onChange={(e) => setCronograma(arr => arr.map((x, i) => i === ci ? { ...x, responsavel: e.target.value } : x))} /></td>
-                      <td className="p-2"><Input value={c.prazo} placeholder="Ex: Mar/2026" onChange={(e) => setCronograma(arr => arr.map((x, i) => i === ci ? { ...x, prazo: e.target.value } : x))} /></td>
+                      <td className="p-2"><Input value={c.item} onChange={(e) => patchCronograma(arr => arr.map((x, i) => i === ci ? { ...x, item: e.target.value } : x))} placeholder="01" /></td>
+                      <td className="p-2"><Textarea rows={2} value={c.acao} onChange={(e) => patchCronograma(arr => arr.map((x, i) => i === ci ? { ...x, acao: e.target.value } : x))} /></td>
+                      <td className="p-2"><Input value={c.responsavel} onChange={(e) => patchCronograma(arr => arr.map((x, i) => i === ci ? { ...x, responsavel: e.target.value } : x))} /></td>
+                      <td className="p-2"><Input value={c.prazo} placeholder="Ex: Mar/2026" onChange={(e) => patchCronograma(arr => arr.map((x, i) => i === ci ? { ...x, prazo: e.target.value } : x))} /></td>
                       <td className="p-2">
-                        <Select value={c.situacao} onValueChange={(v) => setCronograma(arr => arr.map((x, i) => i === ci ? { ...x, situacao: v } : x))}>
+                        <Select value={c.situacao} onValueChange={(v) => patchCronograma(arr => arr.map((x, i) => i === ci ? { ...x, situacao: v } : x))}>
                           <SelectTrigger className="h-9"><SelectValue placeholder="—" /></SelectTrigger>
                           <SelectContent>
                             <SelectItem value="Previsto">Previsto</SelectItem>
@@ -792,9 +820,9 @@ export default function PcmsoWizard() {
                           </SelectContent>
                         </Select>
                       </td>
-                      <td className="p-2"><Textarea rows={2} value={c.observacao} onChange={(e) => setCronograma(arr => arr.map((x, i) => i === ci ? { ...x, observacao: e.target.value } : x))} /></td>
+                      <td className="p-2"><Textarea rows={2} value={c.observacao} onChange={(e) => patchCronograma(arr => arr.map((x, i) => i === ci ? { ...x, observacao: e.target.value } : x))} /></td>
                       <td className="p-2 text-center">
-                        <Button variant="ghost" size="icon" className="text-destructive" onClick={() => setCronograma(arr => arr.filter((_, i) => i !== ci))}><Trash2 className="w-4 h-4" /></Button>
+                        <Button variant="ghost" size="icon" className="text-destructive" onClick={() => patchCronograma(arr => arr.filter((_, i) => i !== ci))}><Trash2 className="w-4 h-4" /></Button>
                       </td>
                     </tr>
                   ))}
@@ -802,7 +830,7 @@ export default function PcmsoWizard() {
               </table>
             </div>
             <div className="mt-3">
-              <Button variant="outline" size="sm" onClick={() => setCronograma(arr => [...arr, emptyCronoItem()])}>
+              <Button variant="outline" size="sm" onClick={() => patchCronograma(arr => [...arr, emptyCronoItem()])}>
                 <Plus className="w-4 h-4 mr-1" /> Adicionar ação
               </Button>
             </div>
@@ -920,7 +948,7 @@ export default function PcmsoWizard() {
                 if (novos.length === 0) {
                   toast.info("Nenhum exame novo para copiar (todos já existem).");
                 } else {
-                  setSetores(arr => arr.map((s, i) => i === destinoIdx ? { ...s, exames: [...asArray<PcmsoExame>(s.exames), ...novos] } : s));
+                  patchSetores(arr => arr.map((s, i) => i === destinoIdx ? { ...s, exames: [...asArray<PcmsoExame>(s.exames), ...novos] } : s));
                   toast.success(`Exames copiados com sucesso. (${novos.length} novo${novos.length > 1 ? "s" : ""})`);
                 }
                 setVincularExamesIdx(null);

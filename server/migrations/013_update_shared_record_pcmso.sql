@@ -1,5 +1,5 @@
--- Instala update_shared_record no segcrm (Express) e garante bump de row_version no PCMSO.
--- Sem isso, saves versionados do front falham com 501 ou não detectam edição concorrente.
+-- Optimistic concurrency for shared tables (incl. PCMSO) on SegCRM/Express.
+-- Bumps row_version via track_shared_change; rejects stale writes.
 
 CREATE OR REPLACE FUNCTION public.update_shared_record(
   _table_name text,
@@ -20,7 +20,7 @@ DECLARE
   v_cast text;
   v_nullish boolean;
 BEGIN
-  IF COALESCE(app.current_user_id(), auth.uid()) IS NULL THEN
+  IF auth.uid() IS NULL AND app.current_user_id() IS NULL THEN
     RAISE EXCEPTION 'Autenticação obrigatória' USING ERRCODE = '42501';
   END IF;
 
@@ -97,19 +97,9 @@ BEGIN
     RAISE EXCEPTION 'Nenhum campo válido para atualizar';
   END IF;
 
-  -- last_modified_by: o trigger track_shared_change (quando existir) também preenche;
-  -- row_version sobe no trigger OU, se não houver trigger, no SET abaixo.
-  IF EXISTS (
-    SELECT 1 FROM pg_trigger t
-    JOIN pg_class c ON c.oid = t.tgrelid
-    JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = 'public' AND c.relname = _table_name
-      AND t.tgname = 'trg_track_shared_change' AND NOT t.tgisinternal
-  ) THEN
-    v_set := v_set || ', last_modified_by = COALESCE(app.current_user_id(), auth.uid())';
-  ELSE
-    v_set := v_set || ', row_version = row_version + 1, last_modified_by = COALESCE(app.current_user_id(), auth.uid())';
-  END IF;
+  -- Garante bump mesmo sem trigger. track_shared_change usa OLD.row_version + 1,
+  -- então não há double-bump quando o trigger também existe.
+  v_set := v_set || ', row_version = row_version + 1';
 
   EXECUTE format(
     'UPDATE public.%I SET %s WHERE id = $1 AND row_version = $2 RETURNING to_jsonb(%I.*)',
@@ -128,31 +118,11 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.update_shared_record(text, uuid, bigint, jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.update_shared_record(text, uuid, bigint, jsonb) TO PUBLIC;
+-- Garante bump de row_version + auditoria no PCMSO mesmo com UPDATE direto
+DROP TRIGGER IF EXISTS trg_track_shared_change_pcmso ON public.pcmso_documentos;
+CREATE TRIGGER trg_track_shared_change_pcmso
+  BEFORE INSERT OR UPDATE OR DELETE ON public.pcmso_documentos
+  FOR EACH ROW EXECUTE FUNCTION public.track_shared_change();
 
--- Garante row_version no PCMSO (idempotente)
-ALTER TABLE public.pcmso_documentos
-  ADD COLUMN IF NOT EXISTS row_version bigint NOT NULL DEFAULT 1;
-ALTER TABLE public.pcmso_documentos
-  ADD COLUMN IF NOT EXISTS last_modified_by uuid;
-
--- Trigger de auditoria/versionamento nas tabelas compartilhadas principais (idempotente)
-DO $$
-DECLARE
-  t text;
-BEGIN
-  FOREACH t IN ARRAY ARRAY[
-    'empresas','contratos','setores','funcoes','riscos','documentos',
-    'aet_documentos','aep_documentos','pcmso_documentos'
-  ]
-  LOOP
-    EXECUTE format('DROP TRIGGER IF EXISTS trg_track_shared_change ON public.%I', t);
-    EXECUTE format(
-      'CREATE TRIGGER trg_track_shared_change
-         BEFORE INSERT OR UPDATE OR DELETE ON public.%I
-         FOR EACH ROW EXECUTE FUNCTION public.track_shared_change()',
-      t
-    );
-  END LOOP;
-END $$;
+COMMENT ON FUNCTION public.update_shared_record(text, uuid, bigint, jsonb) IS
+  'Atualiza registro compartilhado com controle de concorrência por row_version.';
