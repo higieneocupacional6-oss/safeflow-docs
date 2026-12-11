@@ -36,7 +36,9 @@ import {
   emptyTreinBloco, emptyTreinItem, emptyCronoItem,
   copyPgrEpiBlocos, copyPgrTreinBlocos,
   copyPgrSnapshotIntoSetores, buildSetoresFromEmpresa,
+  asArray, hydratePcmsoDocument, normalizePcmsoSetor,
 } from "@/lib/copyPgrToPcmso";
+import { conflictMessage, updateWithVersion } from "@/lib/concurrency";
 import { gesOrder } from "@/lib/sortGes";
 
 type AgentKey =
@@ -80,6 +82,7 @@ export default function PcmsoWizard() {
   const [epiBlocos, setEpiBlocos] = useState<PcmsoEpiBloco[]>([]);
   const [treinBlocos, setTreinBlocos] = useState<PcmsoTreinBloco[]>([]);
   const [cronograma, setCronograma] = useState<PcmsoCronoItem[]>([]);
+  const [rowVersion, setRowVersion] = useState(1);
 
   // Modals
   const [askEpi, setAskEpi] = useState(false);
@@ -95,7 +98,7 @@ export default function PcmsoWizard() {
   const [cronoSelId, setCronoSelId] = useState<string>("");
 
   const examesOrigem: PcmsoExame[] =
-    vincularOrigemIdx === "" ? [] : (setores[Number(vincularOrigemIdx)]?.exames || []);
+    vincularOrigemIdx === "" ? [] : asArray<PcmsoExame>(setores[Number(vincularOrigemIdx)]?.exames);
 
   const abrirBuscarCronograma = async () => {
     setBuscarCronoOpen(true);
@@ -157,7 +160,7 @@ export default function PcmsoWizard() {
     },
   });
 
-  const { data: setoresEmpresa = [] } = useQuery({
+  const { data: setoresEmpresaRaw = [] } = useQuery({
     queryKey: ["setores-empresa-pcmso", empresaId, contratoId],
     enabled: !!empresaId,
     queryFn: async () => {
@@ -167,23 +170,25 @@ export default function PcmsoWizard() {
       if (contratoId) q = q.eq("contrato_id", contratoId);
       else q = q.eq("empresa_id", empresaId);
       const { data } = await q;
-      return data || [];
+      return asArray<any>(data);
     },
   });
+  const setoresEmpresa = asArray<any>(setoresEmpresaRaw);
 
-  const { data: funcoesEmpresa = [] } = useQuery({
-    queryKey: ["funcoes-pcmso", empresaId, contratoId, (setoresEmpresa as any[]).map((s) => s.id).join(",")],
+  const { data: funcoesEmpresaRaw = [] } = useQuery({
+    queryKey: ["funcoes-pcmso", empresaId, contratoId, setoresEmpresa.map((s) => s.id).join(",")],
     enabled: !!empresaId,
     queryFn: async () => {
-      const ids = (setoresEmpresa as any[]).map((s: any) => s.id);
+      const ids = setoresEmpresa.map((s: any) => s.id);
       if (ids.length === 0) return [];
       const { data } = await supabase.from("funcoes")
         .select("id,nome_funcao,setor_id,cbo_codigo,cbo_descricao,descricao_atividades,expostos")
         .in("setor_id", ids)
         .order("nome_funcao");
-      return data || [];
+      return asArray<any>(data);
     },
   });
+  const funcoesEmpresa = asArray<any>(funcoesEmpresaRaw);
 
   // ===== Sincronização automática com o módulo Setores e Funções =====
   useSetoresFuncoesSync();
@@ -191,22 +196,23 @@ export default function PcmsoWizard() {
   // Atualiza/remova setores e funções no snapshot do PCMSO sem perder exames preenchidos
   useEffect(() => {
     if (!empresaId) return;
-    if ((setoresEmpresa as any[]).length === 0) return;
-    const map = new Map((setoresEmpresa as any[]).map((s: any) => [s.id, s]));
+    if (setoresEmpresa.length === 0) return;
+    const map = new Map(setoresEmpresa.map((s: any) => [s.id, s]));
     const funcMap: Record<string, string[]> = {};
-    (funcoesEmpresa as any[]).forEach((f: any) => {
+    funcoesEmpresa.forEach((f: any) => {
       (funcMap[f.setor_id] = funcMap[f.setor_id] || []).push(f.nome_funcao);
     });
     setSetores((prev) => {
-      const next = prev
+      const next = asArray<PcmsoSetor>(prev)
         .filter((s) => !s.setor_id || map.has(s.setor_id))
         .map((s) => {
-          const db: any = s.setor_id ? map.get(s.setor_id) : null;
-          if (!db) return s;
-          const nomes = (funcMap[s.setor_id!] || []).join(", ");
-          const funcoes = (funcoesEmpresa as any[]).length > 0 ? nomes : s.funcoes;
-          if (s.nome_setor === db.nome_setor && s.funcoes === funcoes) return s;
-          return { ...s, nome_setor: db.nome_setor, funcoes };
+          const normalized = normalizePcmsoSetor(s);
+          const db: any = normalized.setor_id ? map.get(normalized.setor_id) : null;
+          if (!db) return normalized;
+          const nomes = (funcMap[normalized.setor_id!] || []).join(", ");
+          const funcoes = funcoesEmpresa.length > 0 ? nomes : normalized.funcoes;
+          if (normalized.nome_setor === db.nome_setor && normalized.funcoes === funcoes) return normalized;
+          return { ...normalized, nome_setor: db.nome_setor, funcoes };
         });
       return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
     });
@@ -214,12 +220,12 @@ export default function PcmsoWizard() {
 
   // Remove funções excluídas dos blocos de EPI e Treinamentos
   useEffect(() => {
-    if ((funcoesEmpresa as any[]).length === 0) return;
-    const validas = new Set((funcoesEmpresa as any[]).map((f: any) => f.id));
+    if (funcoesEmpresa.length === 0) return;
+    const validas = new Set(funcoesEmpresa.map((f: any) => f.id));
     const prune = <T extends { funcao_ids: string[] }>(arr: T[]) => {
       const next = arr.map((b) => {
-        const ids = (b.funcao_ids || []).filter((id) => validas.has(id));
-        return ids.length === (b.funcao_ids || []).length ? b : { ...b, funcao_ids: ids };
+        const ids = asArray<string>(b.funcao_ids).filter((id) => validas.has(id));
+        return ids.length === asArray<string>(b.funcao_ids).length ? b : { ...b, funcao_ids: ids };
       });
       return JSON.stringify(next) === JSON.stringify(arr) ? arr : next;
     };
@@ -240,36 +246,45 @@ export default function PcmsoWizard() {
   useEffect(() => {
     (async () => {
       if (!documentoId) { navigate("/documentos"); return; }
-      const { data, error } = await supabase
-        .from("pcmso_documentos").select("*").eq("id", documentoId).maybeSingle();
-      if (error || !data) { toast.error("PCMSO não encontrado"); navigate("/documentos"); return; }
-      setEmpresaId(data.empresa_id || "");
-      setResponsavelTecnico(data.responsavel_tecnico || "");
-      setCrea(data.crea || "");
-      setCargo(data.cargo || "");
-      setVigenciaInicio(data.vigencia_inicio || "");
-      setVigenciaFim(data.vigencia_fim || "");
-      setRevisoes((data.revisoes as any) || []);
-      setSetores((data.setores_snapshot as any) || []);
-      setEpiBlocos((data.epi_blocos as any) || []);
-      setTreinBlocos((data.treinamento_blocos as any) || []);
-      setCronograma((data.cronograma as any) || []);
-      setSelectedTemplate(data.template_id || "");
-      setSavedFilePath(data.file_path || "");
-      setStep(data.current_step || 0);
-      setContratoId(data.contrato_id || "");
-      if (data.empresa_id) {
-        const { data: emp } = await supabase.from("empresas").select("*").eq("id", data.empresa_id).maybeSingle();
-        if (emp) {
-          setEmpresaData(emp);
-          setEmpresaNome(emp.razao_social || emp.nome_fantasia || "");
+      try {
+        const { data, error } = await supabase
+          .from("pcmso_documentos").select("*").eq("id", documentoId).maybeSingle();
+        if (error || !data) { toast.error("PCMSO não encontrado"); navigate("/documentos"); return; }
+        const hydrated = hydratePcmsoDocument(data);
+        setEmpresaId(data.empresa_id || "");
+        setResponsavelTecnico(data.responsavel_tecnico || "");
+        setCrea(data.crea || "");
+        setCargo(data.cargo || "");
+        setVigenciaInicio(data.vigencia_inicio || "");
+        setVigenciaFim(data.vigencia_fim || "");
+        setRevisoes(hydrated.revisoes);
+        setSetores(hydrated.setores);
+        setEpiBlocos(hydrated.epiBlocos);
+        setTreinBlocos(hydrated.treinBlocos);
+        setCronograma(hydrated.cronograma);
+        setRowVersion(hydrated.rowVersion);
+        setSelectedTemplate(data.template_id || "");
+        setSavedFilePath(data.file_path || "");
+        setStep(data.current_step || 0);
+        setContratoId(data.contrato_id || "");
+        if (data.empresa_id) {
+          const { data: emp } = await supabase.from("empresas").select("*").eq("id", data.empresa_id).maybeSingle();
+          if (emp) {
+            setEmpresaData(emp);
+            setEmpresaNome(emp.razao_social || emp.nome_fantasia || "");
+          }
         }
+        if (data.contrato_id) {
+          const { data: ctr } = await (supabase as any).from("contratos").select("*").eq("id", data.contrato_id).maybeSingle();
+          if (ctr) setContratoData(ctr);
+        }
+      } catch (err) {
+        console.error("[PCMSO] falha ao carregar", err);
+        toast.error("Não foi possível carregar o PCMSO");
+        navigate("/documentos");
+      } finally {
+        setLoading(false);
       }
-      if (data.contrato_id) {
-        const { data: ctr } = await (supabase as any).from("contratos").select("*").eq("id", data.contrato_id).maybeSingle();
-        if (ctr) setContratoData(ctr);
-      }
-      setLoading(false);
     })();
   }, [documentoId, navigate]);
 
@@ -291,30 +306,55 @@ export default function PcmsoWizard() {
     })();
   }, [step, empresaId, contratoId, loading]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const save = async (opts?: { silent?: boolean; newStep?: number; extra?: any }) => {
-    if (!documentoId) return;
+  const save = async (opts?: { silent?: boolean; newStep?: number; extra?: any }): Promise<boolean> => {
+    if (!documentoId) return false;
     setSaving(true);
-    const payload: any = {
+    const payload: Record<string, unknown> = {
       responsavel_tecnico: responsavelTecnico,
       crea, cargo,
       vigencia_inicio: vigenciaInicio || null,
       vigencia_fim: vigenciaFim || null,
-      revisoes: revisoes as any,
-      setores_snapshot: setores as any,
-      epi_blocos: epiBlocos as any,
-      treinamento_blocos: treinBlocos as any,
-      cronograma: cronograma as any,
+      revisoes,
+      setores_snapshot: setores,
+      epi_blocos: epiBlocos,
+      treinamento_blocos: treinBlocos,
+      cronograma,
       current_step: opts?.newStep ?? step,
       ...(opts?.extra || {}),
     };
-    const { error } = await supabase.from("pcmso_documentos").update(payload).eq("id", documentoId);
-    setSaving(false);
-    if (error) { toast.error("Erro ao salvar"); return; }
-    if (!opts?.silent) toast.success("Salvo");
+    try {
+      const updated = await updateWithVersion<any>("pcmso_documentos", documentoId, rowVersion, payload);
+      const hydrated = hydratePcmsoDocument(updated);
+      setRowVersion(hydrated.rowVersion || Number(updated?.row_version || rowVersion + 1));
+      if (!opts?.silent) toast.success("Salvo");
+      return true;
+    } catch (err) {
+      toast.error(conflictMessage(err));
+      // Conflito: outro usuário salvou — recarrega o documento atual do banco
+      try {
+        const { data } = await supabase.from("pcmso_documentos").select("*").eq("id", documentoId).maybeSingle();
+        if (data) {
+          const hydrated = hydratePcmsoDocument(data);
+          setRevisoes(hydrated.revisoes);
+          setSetores(hydrated.setores);
+          setEpiBlocos(hydrated.epiBlocos);
+          setTreinBlocos(hydrated.treinBlocos);
+          setCronograma(hydrated.cronograma);
+          setRowVersion(hydrated.rowVersion);
+          setStep(data.current_step || 0);
+          setSelectedTemplate(data.template_id || "");
+          setSavedFilePath(data.file_path || "");
+        }
+      } catch { /* ignore reload errors */ }
+      return false;
+    } finally {
+      setSaving(false);
+    }
   };
 
   const goToStep = async (n: number) => {
-    await save({ silent: true, newStep: n });
+    const ok = await save({ silent: true, newStep: n });
+    if (!ok) return;
     setStep(n);
     setActiveSetorIdx(null);
   };
@@ -363,7 +403,8 @@ export default function PcmsoWizard() {
   // ============ Funções multi-select ============
   const FuncoesMultiSelect = ({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) => {
     const todas = funcoesEmpresa as any[];
-    const sel = todas.filter(f => value.includes(f.id));
+    const selected = asArray<string>(value);
+    const sel = todas.filter(f => selected.includes(f.id));
     const label = sel.length === 0 ? "Selecionar funções" : `${sel.length} função(ões) selecionada(s)`;
     return (
       <Popover>
@@ -377,11 +418,11 @@ export default function PcmsoWizard() {
           {todas.length === 0 ? (
             <p className="text-sm text-muted-foreground p-2">Nenhuma função cadastrada</p>
           ) : todas.map(f => {
-            const checked = value.includes(f.id);
+            const checked = selected.includes(f.id);
             return (
               <label key={f.id} className="flex items-center gap-2 p-2 rounded hover:bg-muted cursor-pointer">
                 <Checkbox checked={checked} onCheckedChange={(c) => {
-                  onChange(c ? [...value, f.id] : value.filter(id => id !== f.id));
+                  onChange(c ? [...selected, f.id] : selected.filter(id => id !== f.id));
                 }} />
                 <span className="text-sm">{f.nome_funcao}</span>
               </label>
@@ -391,8 +432,10 @@ export default function PcmsoWizard() {
       </Popover>
     );
   };
-  const funcoesNomes = (ids: string[]) =>
-    (funcoesEmpresa as any[]).filter(f => ids.includes(f.id)).map(f => f.nome_funcao).join(", ");
+  const funcoesNomes = (ids: string[]) => {
+    const selected = asArray<string>(ids);
+    return funcoesEmpresa.filter(f => selected.includes(f.id)).map(f => f.nome_funcao).join(", ");
+  };
 
   if (loading) return (
     <div className="flex items-center justify-center py-20"><Loader2 className="w-6 h-6 animate-spin text-muted-foreground" /></div>
@@ -507,7 +550,7 @@ export default function PcmsoWizard() {
                         {ghe ? `${ghe} — ` : ""}{s.nome_setor}
                       </div>
                       <div className="flex items-center gap-2 mt-1.5 flex-wrap">
-                        <Badge variant="outline" className="text-xs">{s.exames.length} exames</Badge>
+                        <Badge variant="outline" className="text-xs">{asArray(s.exames).length} exames</Badge>
                         <Badge variant="outline" className="text-xs">
                           {AGENT_FIELDS.reduce((sum, a) => sum + (s[a.key] as string[]).length, 0)} agentes
                         </Badge>
@@ -548,19 +591,22 @@ export default function PcmsoWizard() {
             </Card>
           ) : (
             <div className="space-y-4">
-              {epiBlocos.map((b, bi) => (
+              {epiBlocos.map((b, bi) => {
+                const funcaoIds = asArray<string>(b.funcao_ids);
+                const epis = asArray<typeof b.epis[number]>(b.epis);
+                return (
                 <Card key={b.id} className="p-5 space-y-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex-1">
                       <Label className="text-xs font-bold uppercase">Funções *</Label>
                       <div className="mt-1">
                         <FuncoesMultiSelect
-                          value={b.funcao_ids}
+                          value={funcaoIds}
                           onChange={(v) => setEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, funcao_ids: v } : x))}
                         />
                       </div>
-                      {b.funcao_ids.length > 0 && (
-                        <p className="text-xs text-muted-foreground mt-1.5">{funcoesNomes(b.funcao_ids)}</p>
+                      {funcaoIds.length > 0 && (
+                        <p className="text-xs text-muted-foreground mt-1.5">{funcoesNomes(funcaoIds)}</p>
                       )}
                     </div>
                     <Button variant="ghost" size="icon" className="text-destructive"
@@ -573,27 +619,27 @@ export default function PcmsoWizard() {
                     <div className="flex items-center justify-between mb-2">
                       <h4 className="text-sm font-semibold">EPIs vinculados</h4>
                       <Button variant="outline" size="sm"
-                        onClick={() => setEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, epis: [...x.epis, emptyEpiItem()] } : x))}>
+                        onClick={() => setEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, epis: [...asArray(x.epis), emptyEpiItem()] } : x))}>
                         <Plus className="w-4 h-4 mr-1" /> EPI
                       </Button>
                     </div>
                     <div className="space-y-2">
-                      {b.epis.map((it, ii) => (
+                      {epis.map((it, ii) => (
                         <div key={it.id} className="grid grid-cols-1 md:grid-cols-[1fr_140px_160px_auto] gap-2 items-end border rounded-lg p-3">
                           <div>
                             <Label className="text-xs">Nome do EPI</Label>
                             <Input className="mt-1" value={it.nome_epi}
-                              onChange={(e) => setEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, epis: x.epis.map((y, j) => j === ii ? { ...y, nome_epi: e.target.value } : y) } : x))} />
+                              onChange={(e) => setEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, epis: asArray(x.epis).map((y, j) => j === ii ? { ...y, nome_epi: e.target.value } : y) } : x))} />
                           </div>
                           <div>
                             <Label className="text-xs">Número CA</Label>
                             <Input className="mt-1" value={it.ca}
-                              onChange={(e) => setEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, epis: x.epis.map((y, j) => j === ii ? { ...y, ca: e.target.value } : y) } : x))} />
+                              onChange={(e) => setEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, epis: asArray(x.epis).map((y, j) => j === ii ? { ...y, ca: e.target.value } : y) } : x))} />
                           </div>
                           <div>
                             <Label className="text-xs">Classificação do uso</Label>
                             <Select value={it.uso}
-                              onValueChange={(v) => setEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, epis: x.epis.map((y, j) => j === ii ? { ...y, uso: v } : y) } : x))}>
+                              onValueChange={(v) => setEpiBlocos((arr) => arr.map((x, i) => i === bi ? { ...x, epis: asArray(x.epis).map((y, j) => j === ii ? { ...y, uso: v } : y) } : x))}>
                               <SelectTrigger className="mt-1"><SelectValue placeholder="Selecione" /></SelectTrigger>
                               <SelectContent>
                                 <SelectItem value="Contínuo">Contínuo</SelectItem>
@@ -647,6 +693,7 @@ export default function PcmsoWizard() {
             <div className="space-y-4">
               {treinBlocos.map((b, bi) => {
                 const tSel = (catTreinamentos as any[]).find(t => t.id === b.treinamento_id);
+                const funcaoIds = asArray<string>(b.funcao_ids);
                 return (
                   <Card key={b.id} className="p-5 space-y-4">
                     <div className="flex items-start justify-between gap-3">
@@ -672,10 +719,10 @@ export default function PcmsoWizard() {
                         <div>
                           <Label className="text-xs font-bold uppercase">Funções Vinculadas *</Label>
                           <div className="mt-1">
-                            <FuncoesMultiSelect value={b.funcao_ids} onChange={(v) => setTreinBlocos(arr => arr.map((x, i) => i === bi ? { ...x, funcao_ids: v } : x))} />
+                            <FuncoesMultiSelect value={funcaoIds} onChange={(v) => setTreinBlocos(arr => arr.map((x, i) => i === bi ? { ...x, funcao_ids: v } : x))} />
                           </div>
-                          {b.funcao_ids.length > 0 && (
-                            <p className="text-xs text-muted-foreground mt-1.5">{funcoesNomes(b.funcao_ids)}</p>
+                          {funcaoIds.length > 0 && (
+                            <p className="text-xs text-muted-foreground mt-1.5">{funcoesNomes(funcaoIds)}</p>
                           )}
                         </div>
                       </div>
@@ -820,7 +867,7 @@ export default function PcmsoWizard() {
                 <SelectContent>
                   {setores.map((s, i) => (
                     i !== vincularExamesIdx && (
-                      <SelectItem key={i} value={String(i)}>{s.nome_setor} ({s.exames.length} exames)</SelectItem>
+                      <SelectItem key={i} value={String(i)}>{s.nome_setor} ({asArray(s.exames).length} exames)</SelectItem>
                     )
                   ))}
                 </SelectContent>
@@ -865,7 +912,7 @@ export default function PcmsoWizard() {
                 if (!destino) return;
                 const escolhidos = examesOrigem.filter((_, i) => examesSelecionados.includes(i));
                 if (escolhidos.length === 0) { toast.error("Selecione ao menos um exame para copiar"); return; }
-                const existentes = new Set((destino.exames || []).map(e => (e.tipo_exame || "").trim().toLowerCase()).filter(Boolean));
+                const existentes = new Set(asArray<PcmsoExame>(destino.exames).map(e => (e.tipo_exame || "").trim().toLowerCase()).filter(Boolean));
                 const novos = escolhidos.filter(e => {
                   const k = (e.tipo_exame || "").trim().toLowerCase();
                   return !k || !existentes.has(k);
@@ -873,7 +920,7 @@ export default function PcmsoWizard() {
                 if (novos.length === 0) {
                   toast.info("Nenhum exame novo para copiar (todos já existem).");
                 } else {
-                  setSetores(arr => arr.map((s, i) => i === destinoIdx ? { ...s, exames: [...s.exames, ...novos] } : s));
+                  setSetores(arr => arr.map((s, i) => i === destinoIdx ? { ...s, exames: [...asArray<PcmsoExame>(s.exames), ...novos] } : s));
                   toast.success(`Exames copiados com sucesso. (${novos.length} novo${novos.length > 1 ? "s" : ""})`);
                 }
                 setVincularExamesIdx(null);
@@ -937,16 +984,18 @@ export default function PcmsoWizard() {
 function SetorDetail({
   setor, onBack, onChange,
 }: { setor: PcmsoSetor; onBack: () => void; onChange: (patch: Partial<PcmsoSetor>) => void; }) {
+  const safeSetor = normalizePcmsoSetor(setor);
+  const exames = asArray<PcmsoExame>(safeSetor.exames);
   const updateAgents = (key: AgentKey, value: string) => {
     const arr = value.split("\n").map((x) => x.trim()).filter(Boolean);
     onChange({ [key]: arr } as any);
   };
   const updateExame = (i: number, patch: Partial<PcmsoExame>) =>
-    onChange({ exames: setor.exames.map((e, idx) => (idx === i ? { ...e, ...patch } : e)) });
-  const removeExame = (i: number) => onChange({ exames: setor.exames.filter((_, idx) => idx !== i) });
+    onChange({ exames: exames.map((e, idx) => (idx === i ? { ...e, ...patch } : e)) });
+  const removeExame = (i: number) => onChange({ exames: exames.filter((_, idx) => idx !== i) });
   const fimExamesRef = useRef<HTMLDivElement | null>(null);
   const addExame = () => {
-    onChange({ exames: [...setor.exames, emptyExame()] });
+    onChange({ exames: [...exames, emptyExame()] });
     // Mantém o usuário no fim da lista, pronto para o próximo cadastro
     setTimeout(() => fimExamesRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }), 60);
   };
@@ -954,12 +1003,12 @@ function SetorDetail({
 
   return (
     <div>
-      <PageHeader title={setor.nome_setor} description="Dimensionamento de exames do setor"
+      <PageHeader title={safeSetor.nome_setor} description="Dimensionamento de exames do setor"
         actions={<Button variant="outline" onClick={onBack}><ArrowLeft className="w-4 h-4 mr-1" />Voltar aos setores</Button>} />
 
       <Card className="mb-4"><CardContent className="pt-6 space-y-4">
         <h3 className="font-heading font-semibold">Funções</h3>
-        <Textarea value={setor.funcoes} onChange={(e) => onChange({ funcoes: e.target.value })} rows={2}
+        <Textarea value={safeSetor.funcoes} onChange={(e) => onChange({ funcoes: e.target.value })} rows={2}
           placeholder="Funções deste setor (separadas por vírgula)" />
       </CardContent></Card>
 
@@ -969,7 +1018,7 @@ function SetorDetail({
           {AGENT_FIELDS.map((af) => (
             <div key={af.key}>
               <Label className="text-xs font-bold uppercase">{af.label}</Label>
-              <Textarea value={(setor[af.key] as string[]).join("\n")} onChange={(e) => updateAgents(af.key, e.target.value)}
+              <Textarea value={asArray<string>(safeSetor[af.key]).join("\n")} onChange={(e) => updateAgents(af.key, e.target.value)}
                 rows={4} placeholder="Um agente por linha" className="mt-1 font-mono text-sm" />
             </div>
           ))}
@@ -981,11 +1030,11 @@ function SetorDetail({
           <h3 className="font-heading font-semibold">Exames</h3>
           <Button size="sm" variant="outline" onClick={addExame}><Plus className="w-4 h-4 mr-1" />Adicionar Exame</Button>
         </div>
-        {setor.exames.length === 0 ? (
+        {exames.length === 0 ? (
           <p className="text-sm text-muted-foreground">Nenhum exame adicionado.</p>
         ) : (
           <div className="space-y-4">
-            {setor.exames.map((ex, i) => (
+            {exames.map((ex, i) => (
               <ExameCard key={i} exame={ex} index={i}
                 onChange={(p) => updateExame(i, p)}
                 onRemove={() => removeExame(i)} />
@@ -1122,7 +1171,8 @@ function buildTemplateData(args: {
     funcaoSetorMap[f.id] = setor?.nome_setor || "";
   });
 
-  const setoresArr = (setores || []).map((s) => {
+  const setoresArr = asArray<PcmsoSetor>(setores).map((raw) => {
+    const s = normalizePcmsoSetor(raw);
     const db = (s.setor_id && setorDbMap[s.setor_id]) || {};
     const funcoesArr = (s.setor_id && funcoesPorSetor[s.setor_id]) || [];
     return {
@@ -1133,13 +1183,13 @@ function buildTemplateData(args: {
       ges: db.ghe_ges || "",
       funcoes: funcoesArr,
       funcoes_lista: funcoesArr.map((f) => f.nome_funcao).join(", ") || (s.funcoes || ""),
-      agentes_fisicos: (s.agentes_fisicos || []).join(", "),
-      agentes_quimicos: (s.agentes_quimicos || []).join(", "),
-      agentes_biologicos: (s.agentes_biologicos || []).join(", "),
-      agentes_ergonomicos: (s.agentes_ergonomicos || []).join(", "),
-      agentes_acidentes: (s.agentes_acidentes || []).join(", "),
-      agentes_psicossociais: (s.agentes_psicossociais || []).join(", "),
-      exames: (s.exames || []).map((e) => ({
+      agentes_fisicos: asArray<string>(s.agentes_fisicos).join(", "),
+      agentes_quimicos: asArray<string>(s.agentes_quimicos).join(", "),
+      agentes_biologicos: asArray<string>(s.agentes_biologicos).join(", "),
+      agentes_ergonomicos: asArray<string>(s.agentes_ergonomicos).join(", "),
+      agentes_acidentes: asArray<string>(s.agentes_acidentes).join(", "),
+      agentes_psicossociais: asArray<string>(s.agentes_psicossociais).join(", "),
+      exames: asArray<PcmsoExame>(s.exames).map((e) => ({
         tipo_exame: e.tipo_exame || "",
         cod_esocial: e.cod_esocial || "",
         descricao_esocial: e.descricao_esocial || "",
@@ -1160,11 +1210,13 @@ function buildTemplateData(args: {
   const epis: any[] = [];
   const episFlat: any[] = [];
   const epiListaLines: string[] = [];
-  (epiBlocos || []).forEach((b) => {
-    const funcs = (funcoesEmpresa || []).filter((f) => (b.funcao_ids || []).includes(f.id));
+  asArray<PcmsoEpiBloco>(epiBlocos).forEach((b) => {
+    const funcaoIds = asArray<string>(b.funcao_ids);
+    const epiItens = asArray(b.epis);
+    const funcs = asArray(funcoesEmpresa).filter((f) => funcaoIds.includes(f.id));
     const funcNomes = funcs.map((f) => f.nome_funcao || "").filter(Boolean);
     const setoresNomes = Array.from(new Set(funcs.map((f) => funcaoSetorMap[f.id] || "").filter(Boolean)));
-    const itens = (b.epis || []).map((e) => ({
+    const itens = epiItens.map((e: any) => ({
       epi_nome: e.nome_epi || "",
       epi_ca: e.ca || "",
       epi_classificacao_uso: e.uso || "",
@@ -1187,7 +1239,7 @@ function buildTemplateData(args: {
     });
     funcs.forEach((f) => {
       const setorNome = funcaoSetorMap[f.id] || "";
-      (b.epis || []).forEach((e) => {
+      epiItens.forEach((e: any) => {
         episFlat.push({
           epi_nome: e.nome_epi || "",
           epi_ca: e.ca || "",
@@ -1210,9 +1262,10 @@ function buildTemplateData(args: {
   // Treinamentos — 1 bloco = 1 entrada (sem duplicação por função)
   const treinamentos: any[] = [];
   const treinListaLines: string[] = [];
-  (treinBlocos || []).forEach((b) => {
-    const tCad = (catTreinamentos || []).find((t: any) => t.id === b.treinamento_id);
-    const funcs = (funcoesEmpresa || []).filter((f) => (b.funcao_ids || []).includes(f.id));
+  asArray<PcmsoTreinBloco>(treinBlocos).forEach((b) => {
+    const tCad = asArray(catTreinamentos).find((t: any) => t.id === b.treinamento_id);
+    const funcaoIds = asArray<string>(b.funcao_ids);
+    const funcs = asArray(funcoesEmpresa).filter((f) => funcaoIds.includes(f.id));
     const funcNomes = funcs.map(f => f.nome_funcao || "").filter(Boolean);
     const setoresNomes = Array.from(new Set(funcs.map(f => funcaoSetorMap[f.id] || "").filter(Boolean)));
     const nome = tCad?.nome || "";
@@ -1245,7 +1298,7 @@ function buildTemplateData(args: {
   });
   const treinamento_lista = treinListaLines.join("\n");
 
-  const cronograma_pcmso = (cronograma || []).map((c) => ({
+  const cronograma_pcmso = asArray<PcmsoCronoItem>(cronograma).map((c) => ({
     item: c.item || "",
     acao: c.acao || "",
     responsavel: c.responsavel || "",
@@ -1303,7 +1356,7 @@ function buildTemplateData(args: {
     preposto_empresa: pick(ctr.preposto_nome, emp.preposto_nome),
     // Ambiente (agregado de todos os setores)
     descricao_ambiente: descricaoAmbienteAgg,
-    revisoes: (revisoes || []).map((r) => ({
+    revisoes: asArray<PcmsoRevisao>(revisoes).map((r) => ({
       revisao: r.revisao || "",
       data: fmtDate(r.data),
       motivo: r.motivo || "",
@@ -1311,8 +1364,8 @@ function buildTemplateData(args: {
     })),
     setores: setoresArr,
     ghe_setores_funcoes: (() => {
-      const arr = (setoresEmpresa || []).map((s: any) => {
-        const funcs = (funcoesEmpresa || [])
+      const arr = asArray(setoresEmpresa).map((s: any) => {
+        const funcs = asArray(funcoesEmpresa)
           .filter((f: any) => f.setor_id === s.id)
           .map((f: any) => f.nome_funcao || "")
           .filter(Boolean);

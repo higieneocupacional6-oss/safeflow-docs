@@ -99,6 +99,108 @@ export const emptyCronoItem = (): PcmsoCronoItem => ({
   id: crypto.randomUUID(), item: "", acao: "", responsavel: "", prazo: "", situacao: "", observacao: "",
 });
 
+/** Garante array mesmo quando o jsonb veio como objeto/string/null do banco. */
+export const asArray = <T,>(value: unknown): T[] => {
+  if (Array.isArray(value)) return value as T[];
+  if (value == null) return [];
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return [];
+    try {
+      const parsed = JSON.parse(trimmed);
+      return Array.isArray(parsed) ? (parsed as T[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  if (typeof value === "object") {
+    return Object.values(value as Record<string, T>);
+  }
+  return [];
+};
+
+const asStringArray = (value: unknown): string[] =>
+  asArray<unknown>(value).map((item) => String(item ?? "").trim()).filter(Boolean);
+
+const normalizeExame = (raw: any): PcmsoExame => ({
+  ...emptyExame(),
+  ...(raw && typeof raw === "object" ? raw : {}),
+  tipo_exame: String(raw?.tipo_exame || ""),
+  cod_esocial: String(raw?.cod_esocial || ""),
+  descricao_esocial: String(raw?.descricao_esocial || ""),
+  admissional: Boolean(raw?.admissional),
+  periodico: Boolean(raw?.periodico),
+  periodo: String(raw?.periodo || ""),
+  retorno_trabalho: Boolean(raw?.retorno_trabalho),
+  mudanca_funcao: Boolean(raw?.mudanca_funcao),
+  demissional: Boolean(raw?.demissional),
+  observacao: String(raw?.observacao || ""),
+});
+
+export const normalizePcmsoSetor = (raw: any): PcmsoSetor => ({
+  setor_id: raw?.setor_id || undefined,
+  nome_setor: String(raw?.nome_setor || ""),
+  funcoes: String(raw?.funcoes || ""),
+  agentes_fisicos: asStringArray(raw?.agentes_fisicos),
+  agentes_quimicos: asStringArray(raw?.agentes_quimicos),
+  agentes_biologicos: asStringArray(raw?.agentes_biologicos),
+  agentes_ergonomicos: asStringArray(raw?.agentes_ergonomicos),
+  agentes_acidentes: asStringArray(raw?.agentes_acidentes),
+  agentes_psicossociais: asStringArray(raw?.agentes_psicossociais),
+  exames: asArray<any>(raw?.exames).map(normalizeExame),
+});
+
+export const normalizePcmsoRevisao = (raw: any): PcmsoRevisao => ({
+  revisao: String(raw?.revisao || ""),
+  data: String(raw?.data || ""),
+  motivo: String(raw?.motivo || ""),
+  responsavel: String(raw?.responsavel || ""),
+});
+
+export const normalizePcmsoEpiBloco = (raw: any): PcmsoEpiBloco => ({
+  id: String(raw?.id || crypto.randomUUID()),
+  funcao_ids: asStringArray(raw?.funcao_ids),
+  epis: asArray<any>(raw?.epis).map((e) => ({
+    id: String(e?.id || crypto.randomUUID()),
+    nome_epi: String(e?.nome_epi || ""),
+    ca: String(e?.ca || ""),
+    uso: String(e?.uso || ""),
+  })),
+});
+
+export const normalizePcmsoTreinBloco = (raw: any): PcmsoTreinBloco => ({
+  id: String(raw?.id || crypto.randomUUID()),
+  treinamento_id: String(raw?.treinamento_id || ""),
+  funcao_ids: asStringArray(raw?.funcao_ids),
+  treinamentos: asArray<any>(raw?.treinamentos).map((t) => ({
+    id: String(t?.id || crypto.randomUUID()),
+    nome_treinamento: String(t?.nome_treinamento || ""),
+    carga_horaria: String(t?.carga_horaria || ""),
+    periodicidade: String(t?.periodicidade || ""),
+    observacao: String(t?.observacao || ""),
+  })),
+});
+
+export const normalizePcmsoCronoItem = (raw: any): PcmsoCronoItem => ({
+  id: String(raw?.id || crypto.randomUUID()),
+  item: String(raw?.item || ""),
+  acao: String(raw?.acao || ""),
+  responsavel: String(raw?.responsavel || ""),
+  prazo: String(raw?.prazo || ""),
+  situacao: String(raw?.situacao || ""),
+  observacao: String(raw?.observacao || ""),
+});
+
+/** Hidrata o documento PCMSO vindo do banco para o wizard não quebrar em .map. */
+export const hydratePcmsoDocument = (data: any) => ({
+  revisoes: asArray<any>(data?.revisoes).map(normalizePcmsoRevisao),
+  setores: asArray<any>(data?.setores_snapshot).map(normalizePcmsoSetor),
+  epiBlocos: asArray<any>(data?.epi_blocos).map(normalizePcmsoEpiBloco),
+  treinBlocos: asArray<any>(data?.treinamento_blocos).map(normalizePcmsoTreinBloco),
+  cronograma: asArray<any>(data?.cronograma).map(normalizePcmsoCronoItem),
+  rowVersion: Number(data?.row_version || 1),
+});
+
 const TIPO_MAP: Record<string, keyof PcmsoSetor> = {
   fisico: "agentes_fisicos", fisicos: "agentes_fisicos", físico: "agentes_fisicos",
   químico: "agentes_quimicos", quimico: "agentes_quimicos", quimicos: "agentes_quimicos",
@@ -147,11 +249,11 @@ export async function copyPgrSnapshotIntoSetores(
   empresaId: string, base: PcmsoSetor[], contratoId?: string
 ): Promise<PcmsoSetor[]> {
   const snap = await getLatestPgrSnapshot(empresaId, contratoId);
-  if (!snap) return base;
-  const pgrSetores = snap?.setores || {};
+  if (!snap) return base.map(normalizePcmsoSetor);
+  const pgrSetores = snap?.setores && typeof snap.setores === "object" ? snap.setores : {};
   return base.map((s) => {
-    const riscos = pgrSetores[s.setor_id || ""]?.riscos || [];
-    const copy = { ...s };
+    const riscos = asArray<any>(pgrSetores[s.setor_id || ""]?.riscos);
+    const copy = normalizePcmsoSetor(s);
     riscos.forEach((r: any) => {
       const key = TIPO_MAP[String(r.tipo_agente || r.tipo || "").toLowerCase().trim()];
       if (!key) return;
@@ -165,26 +267,17 @@ export async function copyPgrSnapshotIntoSetores(
 
 export async function copyPgrEpiBlocos(empresaId: string, contratoId?: string): Promise<PcmsoEpiBloco[]> {
   const snap = await getLatestPgrSnapshot(empresaId, contratoId);
-  const blocos = (snap?.epi_blocos || []) as any[];
-  return blocos.map((b) => ({
+  return asArray<any>(snap?.epi_blocos).map((b) => normalizePcmsoEpiBloco({
+    ...b,
     id: crypto.randomUUID(),
-    funcao_ids: Array.isArray(b.funcao_ids) ? b.funcao_ids : [],
-    epis: (b.epis || []).map((e: any) => ({
-      id: crypto.randomUUID(),
-      nome_epi: e.nome_epi || "",
-      ca: e.ca || "",
-      uso: e.uso || "",
-      observacao: "",
-    })),
+    epis: asArray<any>(b?.epis).map((e) => ({ ...e, id: crypto.randomUUID() })),
   }));
 }
 
 export async function copyPgrTreinBlocos(empresaId: string, contratoId?: string): Promise<PcmsoTreinBloco[]> {
   const snap = await getLatestPgrSnapshot(empresaId, contratoId);
-  const blocos = (snap?.treinamento_blocos || []) as any[];
-  return blocos.map((b) => ({
+  return asArray<any>(snap?.treinamento_blocos).map((b) => normalizePcmsoTreinBloco({
+    ...b,
     id: crypto.randomUUID(),
-    treinamento_id: b.treinamento_id || "",
-    funcao_ids: Array.isArray(b.funcao_ids) ? b.funcao_ids : [],
   }));
 }
