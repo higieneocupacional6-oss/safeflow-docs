@@ -13,6 +13,8 @@ import { baixarBlobApr, gerarPdfApr, nomePdfApr } from "@/lib/aprErgoPdf";
 
 import { AprErgoExcluirModal } from "@/components/AprErgoExcluirModal";
 import { carregarExposicoes, codigoFatorApr, mesclarAprExposicoes } from "@/lib/aepAprCompartilhado";
+import { useDraftAutosave, type DraftSaveStatus } from "@/hooks/useDraftAutosave";
+import { useSaveGate } from "@/hooks/useSaveGate";
 
 const LISTAS: Partial<Record<keyof Linha, (l: Linha) => readonly string[]>> = {
   situacao: () => SITUACOES_APR, tipo: () => TIPOS_APR, exigencia: (l) => exigenciasDaSituacao(l.situacao),
@@ -72,6 +74,7 @@ export default function AprErgoRegistro() {
   const [cab, setCab] = useState<Cabecalho | null>(null);
   const [linhas, setLinhas] = useState<Linha[]>([linhaVazia(), linhaVazia()]);
   const [salvando, setSalvando] = useState(false);
+  const [saveState, setSaveState] = useState<DraftSaveStatus>("idle");
   const [baseOpen, setBaseOpen] = useState(false);
   const [iaOpen, setIaOpen] = useState(false);
   const [excluirOpen, setExcluirOpen] = useState(false);
@@ -79,6 +82,13 @@ export default function AprErgoRegistro() {
   const fileRef = useRef<HTMLInputElement>(null);
   const alvoFoto = useRef<number>(0);
   const registroCarregado = useRef("");
+  const rowVersionRef = useRef<number>(1);
+  const cabRef = useRef(cab);
+  const linhasRef = useRef(linhas);
+  const fontesIaRef = useRef(fontesIa);
+  cabRef.current = cab;
+  linhasRef.current = linhas;
+  fontesIaRef.current = fontesIa;
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ["apr-ergo-registro", registroId], enabled: !!registroId,
@@ -128,11 +138,16 @@ export default function AprErgoRegistro() {
   useEffect(() => {
     if (!data || registroCarregado.current === data.id) return;
     registroCarregado.current = data.id;
+    rowVersionRef.current = Number(data.row_version || 1);
     const t = (data.snap.tabela || {}) as { cabecalho?: Cabecalho; linhas?: Linha[] };
     setCab({ empresa: data.empresa_nome || "", data: "", pessoas: "", localSso: "", localFisico: "", gere: data.setorNome, gerencia: "", cargo: "", funcao: "", atividades: "", ambiente: "", elaborador: "", ...(t.cabecalho || {}) });
     setLinhas(t.linhas?.length ? mesclarAprExposicoes(t.linhas.map((l, i) => ({ ...l, atividade_id: l.atividade_id || `apr:${data.id}:atividade:${i + 1}`, atividade_numero: l.atividade_numero || (i < 5 ? i + 1 : undefined) })), data.compartilhadas).map((l) => recalcularLinhaApr({ ...linhaVazia(), ...l })) : [linhaVazia(), linhaVazia()]);
     if (Array.isArray(data.snap.apr_fontes_aep)) setFontesIa(data.snap.apr_fontes_aep.filter((id): id is string => typeof id === "string"));
   }, [data, cab]);
+
+  useEffect(() => {
+    if (data?.row_version != null) rowVersionRef.current = Number(data.row_version);
+  }, [data?.row_version]);
 
   const setLinha = (i: number, k: keyof Linha, v: string) => setLinhas((ls) => ls.map((l, j) => {
     if (j !== i) return l;
@@ -153,20 +168,89 @@ export default function AprErgoRegistro() {
     if (fileRef.current) fileRef.current.value = "";
   };
 
-  const salvar = async () => {
-    if (!data || !cab) return;
+  /** marcarSalvo=true libera PDF; autosave grava rascunho sem mudar status prematuramente. */
+  const persistirApr = async (marcarSalvo: boolean, silent = false) => {
+    if (!data || !cabRef.current) return false;
     setSalvando(true);
+    setSaveState("saving");
     try {
+      const cabNow = cabRef.current;
+      const linhasNow = linhasRef.current;
+      const fontesNow = fontesIaRef.current;
       const fontes = await carregarExposicoes({ empresa: data.empresa_id || "", contrato: data.contrato_id || "", setor: String(data.snap.setor_id || ""), funcao: String(data.snap.funcao_id || "") }, data.id);
-      const vinculadas = mesclarAprExposicoes(linhas, fontes).map((l, i) => ({ ...l, atividade_id: l.atividade_id || crypto.randomUUID(), atividade_numero: l.atividade_numero || (i < 5 ? i + 1 : undefined), codigo_aep: codigoFatorApr(l), setor_id: l.setor_id || String(data.snap.setor_id || ""), funcao_id: l.funcao_id || String(data.snap.funcao_id || "") })).map(recalcularLinhaApr);
-      const { data: saved, error } = await supabase.from("documentos").update({ status: "salvo", draft_snapshot: { ...data.snap, apr_fontes_aep: fontesIa, tabela: { cabecalho: { ...cab, cargo: data.cargos.join("; ") }, linhas: vinculadas } } }).eq("id", data.id).eq("tipo", "APR-ERGO").eq("row_version", data.row_version).select("id").single();
+      const vinculadas = mesclarAprExposicoes(linhasNow, fontes).map((l, i) => ({ ...l, atividade_id: l.atividade_id || crypto.randomUUID(), atividade_numero: l.atividade_numero || (i < 5 ? i + 1 : undefined), codigo_aep: codigoFatorApr(l), setor_id: l.setor_id || String(data.snap.setor_id || ""), funcao_id: l.funcao_id || String(data.snap.funcao_id || "") })).map(recalcularLinhaApr);
+      const expected = rowVersionRef.current;
+      const nextStatus = marcarSalvo ? "salvo" : (data.status || "rascunho");
+      const { data: saved, error } = await supabase.from("documentos").update({
+        status: nextStatus,
+        draft_snapshot: { ...data.snap, apr_fontes_aep: fontesNow, tabela: { cabecalho: { ...cabNow, cargo: data.cargos.join("; ") }, linhas: vinculadas } },
+        row_version: expected + 1,
+      }).eq("id", data.id).eq("tipo", "APR-ERGO").eq("row_version", expected).select("id, row_version, status").single();
       if (error || !saved) throw new Error("Não foi possível salvar. Tente novamente.");
+      rowVersionRef.current = Number((saved as any).row_version || expected + 1);
       setLinhas(vinculadas);
-      qc.invalidateQueries({ queryKey: ["apr-ergo-registro", registroId] }); qc.invalidateQueries({ queryKey: ["apr-ergo-registros"] }); qc.invalidateQueries({ queryKey: ["apr-ergo-documentos"] });
-      toast.success("APR-ERGO salva");
-    } catch { toast.error("Não foi possível salvar. Seus dados continuam na tela."); }
-    finally { setSalvando(false); }
+      setSaveState("saved");
+      qc.invalidateQueries({ queryKey: ["apr-ergo-registro", registroId] });
+      qc.invalidateQueries({ queryKey: ["apr-ergo-registros"] });
+      qc.invalidateQueries({ queryKey: ["apr-ergo-documentos"] });
+      if (!silent) toast.success(marcarSalvo ? "APR-ERGO salva" : "Rascunho salvo");
+      return true;
+    } catch {
+      setSaveState("error");
+      if (!silent) toast.error("Não foi possível salvar. Seus dados continuam na tela.");
+      return false;
+    } finally {
+      setSalvando(false);
+    }
   };
+
+  const salvar = async () => { await persistirApr(true, false); };
+
+  const { flush } = useDraftAutosave({
+    enabled: !!data && !!cab && !iaOpen,
+    deps: [cab, linhas, fontesIa],
+    debounceMs: 2000,
+    offline: {
+      scopeKey: `apr-ergo:${registroId}`,
+      getSnapshot: () => ({
+        cab: cabRef.current,
+        linhas: linhasRef.current,
+        fontesIa: fontesIaRef.current,
+        rowVersion: rowVersionRef.current,
+        status: data.status || "rascunho",
+      }),
+      send: async (snap) => {
+        if (snap.cab) cabRef.current = snap.cab;
+        if (Array.isArray(snap.linhas)) linhasRef.current = snap.linhas;
+        if (Array.isArray(snap.fontesIa)) fontesIaRef.current = snap.fontesIa;
+        if (snap.rowVersion) rowVersionRef.current = Number(snap.rowVersion);
+        const ok = await persistirApr(false, true);
+        if (!ok) throw new Error("Falha ao sincronizar APR-ERGO");
+      },
+      onRestorePending: (snap) => {
+        if (snap.cab) {
+          cabRef.current = snap.cab;
+          setCab(snap.cab);
+        }
+        if (Array.isArray(snap.linhas)) {
+          linhasRef.current = snap.linhas;
+          setLinhas(snap.linhas);
+        }
+        if (Array.isArray(snap.fontesIa)) {
+          fontesIaRef.current = snap.fontesIa;
+          setFontesIa(snap.fontesIa);
+        }
+        if (snap.rowVersion) rowVersionRef.current = Number(snap.rowVersion);
+      },
+    },
+    onStatus: setSaveState,
+  });
+
+  const { guardExit } = useSaveGate({
+    enabled: !!data && !!cab,
+    status: saveState,
+    flush,
+  });
 
   const aplicarIa = (res: PropostaApr, substituir: boolean) => {
     setLinhas((atuais) => aplicarPropostaApr(atuais, res.linhas || [], substituir));
@@ -212,8 +296,11 @@ export default function AprErgoRegistro() {
 
   return <div className="flex flex-col gap-2 min-w-0">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <Button variant="outline" size="sm" onClick={() => navigate(-1)}><ArrowLeft className="w-4 h-4 mr-1" />Voltar</Button>
-      <div className="flex gap-2">
+      <Button variant="outline" size="sm" onClick={() => void guardExit(() => navigate(-1))}><ArrowLeft className="w-4 h-4 mr-1" />Voltar</Button>
+      <div className="flex gap-2 items-center">
+        <span className="text-xs text-muted-foreground">
+          {saveState === "saving" ? "Salvando..." : saveState === "offline" ? "Offline — rascunho local" : saveState === "pending" ? "Pendente de sync" : saveState === "saved" ? "Rascunho salvo" : saveState === "error" ? "Erro ao salvar" : ""}
+        </span>
         <Button variant="outline" size="sm" onClick={() => setBaseOpen(true)}><BookOpen className="w-4 h-4 mr-1" />Base</Button>
         <Button variant="outline" size="sm" onClick={() => setIaOpen(true)} disabled={salvando}><Sparkles className="w-4 h-4 mr-1" />Gerar IA</Button>
         <Button size="sm" onClick={salvar} disabled={salvando}>{salvando ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <Save className="w-4 h-4 mr-1" />}Salvar</Button>

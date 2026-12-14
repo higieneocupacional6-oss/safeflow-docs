@@ -35,12 +35,15 @@ import {
   emptyExame, emptyEpiBloco, emptyEpiItem,
   emptyTreinBloco, emptyTreinItem, emptyCronoItem,
   copyPgrEpiBlocos, copyPgrTreinBlocos,
-  copyPgrSnapshotIntoSetores, buildSetoresFromEmpresa,
+  buildSetoresFromEmpresa,
   asArray, hydratePcmsoDocument, normalizePcmsoSetor,
   normalizePcmsoEpiBloco, normalizePcmsoTreinBloco,
   normalizePcmsoCronoItem, normalizePcmsoRevisao,
+  mergePgrAgentsIntoSetores, getLatestPgrSnapshot,
 } from "@/lib/copyPgrToPcmso";
 import { conflictMessage, updateWithVersion } from "@/lib/concurrency";
+import { useDraftAutosave, type DraftSaveStatus } from "@/hooks/useDraftAutosave";
+import { useSaveGate } from "@/hooks/useSaveGate";
 import { gesOrder } from "@/lib/sortGes";
 
 type AgentKey =
@@ -85,6 +88,32 @@ export default function PcmsoWizard() {
   const [treinBlocos, setTreinBlocos] = useState<PcmsoTreinBloco[]>([]);
   const [cronograma, setCronograma] = useState<PcmsoCronoItem[]>([]);
   const [rowVersion, setRowVersion] = useState(1);
+  const [saveState, setSaveState] = useState<DraftSaveStatus>("idle");
+  const saveQueueRef = useRef<Promise<boolean>>(Promise.resolve(true));
+  const pgrSyncGenRef = useRef(0);
+  const skipNextAutosaveRef = useRef(false);
+
+  // Snapshot sempre atual para save/autosave (evita closure velha e corrida com sync PGR).
+  const draftRef = useRef({
+    responsavelTecnico: "",
+    crea: "",
+    cargo: "",
+    vigenciaInicio: "",
+    vigenciaFim: "",
+    revisoes: [] as PcmsoRevisao[],
+    setores: [] as PcmsoSetor[],
+    epiBlocos: [] as PcmsoEpiBloco[],
+    treinBlocos: [] as PcmsoTreinBloco[],
+    cronograma: [] as PcmsoCronoItem[],
+    rowVersion: 1,
+    step: 0,
+    selectedTemplate: "",
+  });
+  draftRef.current = {
+    responsavelTecnico, crea, cargo, vigenciaInicio, vigenciaFim,
+    revisoes, setores, epiBlocos, treinBlocos, cronograma,
+    rowVersion, step, selectedTemplate,
+  };
 
   /** Garante array + shape normalizado em todo updater (evita .map/.filter em jsonb inválido). */
   const patchEpiBlocos = (fn: (prev: PcmsoEpiBloco[]) => PcmsoEpiBloco[]) => {
@@ -315,52 +344,72 @@ export default function PcmsoWizard() {
     })();
   }, [documentoId, navigate]);
 
-  // ============ Auto-sync agentes do PGR ao entrar na Etapa 2 (Exames) ============
-  const [pgrSynced, setPgrSynced] = useState<string>(""); // marca empresa já sincronizada nesta sessão
+  // ============ Auto-sync agentes do PGR ao entrar na Etapa Exames ============
+  // Nunca sobrescreve o estado com um "base" antigo: mescla no setState funcional
+  // para exames digitados durante o await não sumirem.
+  const [pgrSynced, setPgrSynced] = useState<string>("");
   useEffect(() => {
     if (loading) return;
     if (step !== 1) return;
     if (!empresaId) return;
     if (pgrSynced === empresaId) return;
+    const gen = ++pgrSyncGenRef.current;
     (async () => {
-      let base = setores;
-      if (base.length === 0) {
-        base = await buildSetoresFromEmpresa(empresaId, contratoId);
+      try {
+        let seed: PcmsoSetor[] = [];
+        if (draftRef.current.setores.length === 0) {
+          seed = await buildSetoresFromEmpresa(empresaId, contratoId);
+        }
+        const snap = await getLatestPgrSnapshot(empresaId, contratoId);
+        if (gen !== pgrSyncGenRef.current) return;
+        setSetores((prev) => {
+          const base = asArray<PcmsoSetor>(prev).length > 0 ? asArray<PcmsoSetor>(prev) : seed;
+          return mergePgrAgentsIntoSetores(base, snap);
+        });
+        setPgrSynced(empresaId);
+      } catch (err) {
+        console.warn("[PCMSO] sync PGR falhou (exames preservados):", err);
+        if (gen === pgrSyncGenRef.current) setPgrSynced(empresaId);
       }
-      const merged = await copyPgrSnapshotIntoSetores(empresaId, base, contratoId);
-      setSetores(merged);
-      setPgrSynced(empresaId);
     })();
-  }, [step, empresaId, contratoId, loading]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [step, empresaId, contratoId, loading, pgrSynced]);
 
-  const save = async (opts?: { silent?: boolean; newStep?: number; extra?: any }): Promise<boolean> => {
+  const saveInner = async (opts?: { silent?: boolean; newStep?: number; extra?: any }): Promise<boolean> => {
     if (!documentoId) return false;
+    const draft = draftRef.current;
     setSaving(true);
+    setSaveState("saving");
     const payload: Record<string, unknown> = {
-      responsavel_tecnico: responsavelTecnico,
-      crea, cargo,
-      vigencia_inicio: vigenciaInicio || null,
-      vigencia_fim: vigenciaFim || null,
-      revisoes: asArray(revisoes).map(normalizePcmsoRevisao),
-      setores_snapshot: asArray(setores).map(normalizePcmsoSetor),
-      epi_blocos: asArray(epiBlocos).map(normalizePcmsoEpiBloco),
-      treinamento_blocos: asArray(treinBlocos).map(normalizePcmsoTreinBloco),
-      cronograma: asArray(cronograma).map(normalizePcmsoCronoItem),
-      current_step: opts?.newStep ?? step,
+      responsavel_tecnico: draft.responsavelTecnico,
+      crea: draft.crea,
+      cargo: draft.cargo,
+      vigencia_inicio: draft.vigenciaInicio || null,
+      vigencia_fim: draft.vigenciaFim || null,
+      revisoes: asArray(draft.revisoes).map(normalizePcmsoRevisao),
+      setores_snapshot: asArray(draft.setores).map(normalizePcmsoSetor),
+      epi_blocos: asArray(draft.epiBlocos).map(normalizePcmsoEpiBloco),
+      treinamento_blocos: asArray(draft.treinBlocos).map(normalizePcmsoTreinBloco),
+      cronograma: asArray(draft.cronograma).map(normalizePcmsoCronoItem),
+      current_step: opts?.newStep ?? draft.step,
+      template_id: draft.selectedTemplate || null,
       ...(opts?.extra || {}),
     };
     try {
-      const updated = await updateWithVersion<any>("pcmso_documentos", documentoId, rowVersion, payload);
+      const updated = await updateWithVersion<any>("pcmso_documentos", documentoId, draft.rowVersion, payload);
       const hydrated = hydratePcmsoDocument(updated);
-      setRowVersion(hydrated.rowVersion || Number(updated?.row_version || rowVersion + 1));
+      const nextVersion = hydrated.rowVersion || Number(updated?.row_version || draft.rowVersion + 1);
+      setRowVersion(nextVersion);
+      draftRef.current.rowVersion = nextVersion;
+      setSaveState("saved");
       if (!opts?.silent) toast.success("Salvo");
       return true;
     } catch (err) {
+      setSaveState("error");
       toast.error(conflictMessage(err));
-      // Conflito: outro usuário salvou — recarrega o documento atual do banco
       try {
         const { data } = await supabase.from("pcmso_documentos").select("*").eq("id", documentoId).maybeSingle();
         if (data) {
+          skipNextAutosaveRef.current = true;
           const hydrated = hydratePcmsoDocument(data);
           setRevisoes(hydrated.revisoes);
           setSetores(hydrated.setores);
@@ -378,6 +427,57 @@ export default function PcmsoWizard() {
       setSaving(false);
     }
   };
+
+  const save = (opts?: { silent?: boolean; newStep?: number; extra?: any }): Promise<boolean> => {
+    const next = saveQueueRef.current.catch(() => true).then(() => saveInner(opts));
+    saveQueueRef.current = next.then(() => true, () => true);
+    return next;
+  };
+
+  const { flush } = useDraftAutosave({
+    enabled: !loading && !!documentoId,
+    deps: [
+      setores, epiBlocos, treinBlocos, cronograma, revisoes,
+      responsavelTecnico, crea, cargo, vigenciaInicio, vigenciaFim, step, selectedTemplate,
+    ],
+    offline: {
+      scopeKey: `pcmso:${documentoId}`,
+      getSnapshot: () => ({ ...draftRef.current }),
+      send: async (snap) => {
+        if (skipNextAutosaveRef.current) {
+          skipNextAutosaveRef.current = false;
+          return;
+        }
+        draftRef.current = { ...draftRef.current, ...snap };
+        const ok = await save({ silent: true });
+        if (!ok) throw new Error("Falha ao sincronizar PCMSO");
+      },
+      onRestorePending: (snap) => {
+        skipNextAutosaveRef.current = true;
+        setResponsavelTecnico(snap.responsavelTecnico || "");
+        setCrea(snap.crea || "");
+        setCargo(snap.cargo || "");
+        setVigenciaInicio(snap.vigenciaInicio || "");
+        setVigenciaFim(snap.vigenciaFim || "");
+        setRevisoes(asArray(snap.revisoes).map(normalizePcmsoRevisao));
+        setSetores(asArray(snap.setores).map(normalizePcmsoSetor));
+        setEpiBlocos(asArray(snap.epiBlocos).map(normalizePcmsoEpiBloco));
+        setTreinBlocos(asArray(snap.treinBlocos).map(normalizePcmsoTreinBloco));
+        setCronograma(asArray(snap.cronograma).map(normalizePcmsoCronoItem));
+        setRowVersion(Number(snap.rowVersion || 1));
+        setStep(Number(snap.step || 0));
+        setSelectedTemplate(snap.selectedTemplate || "");
+        draftRef.current = { ...draftRef.current, ...snap };
+      },
+    },
+    onStatus: setSaveState,
+  });
+
+  const { guardExit } = useSaveGate({
+    enabled: !loading && !!documentoId,
+    status: saveState,
+    flush,
+  });
 
   const goToStep = async (n: number) => {
     const ok = await save({ silent: true, newStep: n });
@@ -470,12 +570,32 @@ export default function PcmsoWizard() {
 
   const activeSetor = activeSetorIdx !== null ? asArray(setores)[activeSetorIdx] : null;
 
+  const SaveIndicator = () => (
+    saveState === "saving" ? (
+      <span className="text-xs text-muted-foreground flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> Salvando...</span>
+    ) : saveState === "offline" ? (
+      <span className="text-xs text-amber-700">Offline — rascunho local</span>
+    ) : saveState === "pending" ? (
+      <span className="text-xs text-amber-700">Pendente de sync</span>
+    ) : saveState === "error" ? (
+      <span className="text-xs text-destructive">Erro ao salvar</span>
+    ) : saveState === "saved" ? (
+      <span className="text-xs text-muted-foreground">Salvo</span>
+    ) : null
+  );
+
   // ============ STEP 1.5 — Detalhe do setor ============
   if (step === 1 && activeSetor && activeSetorIdx !== null) {
     return (
       <SetorDetail
         setor={activeSetor}
-        onBack={() => setActiveSetorIdx(null)}
+        saving={saving}
+        saveState={saveState}
+        onSave={() => void save()}
+        onBack={() => {
+          setActiveSetorIdx(null);
+          void save({ silent: true });
+        }}
         onChange={(patch) => updateSetor(activeSetorIdx, patch)}
       />
     );
@@ -488,6 +608,7 @@ export default function PcmsoWizard() {
         description={empresaNome}
         actions={
           <div className="flex items-center gap-2">
+            <SaveIndicator />
             <PcmsoTemplateHelper />
             <Button variant="outline" onClick={() => save()} disabled={saving}>
               {saving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}Salvar
@@ -543,7 +664,7 @@ export default function PcmsoWizard() {
           </CardContent></Card>
 
           <div className="flex justify-between">
-            <Button variant="ghost" onClick={() => navigate("/documentos")}><ArrowLeft className="w-4 h-4 mr-1" />Voltar</Button>
+            <Button variant="ghost" onClick={() => void guardExit(() => navigate("/documentos"))}><ArrowLeft className="w-4 h-4 mr-1" />Voltar</Button>
             <Button onClick={() => goToStep(1)}>Próxima etapa<ArrowRight className="w-4 h-4 ml-1" /></Button>
           </div>
         </div>
@@ -559,7 +680,7 @@ export default function PcmsoWizard() {
           {asArray(setores).length === 0 ? (
             <div className="glass-card rounded-xl p-12 text-center">
               <p className="text-muted-foreground">Nenhum setor cadastrado para esta empresa.</p>
-              <Button variant="outline" className="mt-4" onClick={() => navigate("/setores-funcoes")}>Ir para Setores e Funções</Button>
+              <Button variant="outline" className="mt-4" onClick={() => void guardExit(() => navigate("/setores-funcoes"))}>Ir para Setores e Funções</Button>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -1012,8 +1133,15 @@ export default function PcmsoWizard() {
 // ============ Sub: Detalhe do Setor (exames) ============
 // =================================================================================
 function SetorDetail({
-  setor, onBack, onChange,
-}: { setor: PcmsoSetor; onBack: () => void; onChange: (patch: Partial<PcmsoSetor>) => void; }) {
+  setor, onBack, onChange, onSave, saving, saveState,
+}: {
+  setor: PcmsoSetor;
+  onBack: () => void;
+  onChange: (patch: Partial<PcmsoSetor>) => void;
+  onSave: () => void;
+  saving: boolean;
+  saveState: DraftSaveStatus;
+}) {
   const safeSetor = normalizePcmsoSetor(setor);
   const exames = asArray<PcmsoExame>(safeSetor.exames);
   const updateAgents = (key: AgentKey, value: string) => {
@@ -1034,7 +1162,25 @@ function SetorDetail({
   return (
     <div>
       <PageHeader title={safeSetor.nome_setor} description="Dimensionamento de exames do setor"
-        actions={<Button variant="outline" onClick={onBack}><ArrowLeft className="w-4 h-4 mr-1" />Voltar aos setores</Button>} />
+        actions={
+          <div className="flex items-center gap-2">
+            {saveState === "saving" ? (
+              <span className="text-xs text-muted-foreground flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> Salvando...</span>
+            ) : saveState === "offline" ? (
+              <span className="text-xs text-amber-700">Offline — rascunho local</span>
+            ) : saveState === "pending" ? (
+              <span className="text-xs text-amber-700">Pendente de sync</span>
+            ) : saveState === "saved" ? (
+              <span className="text-xs text-muted-foreground">Salvo</span>
+            ) : saveState === "error" ? (
+              <span className="text-xs text-destructive">Erro ao salvar</span>
+            ) : null}
+            <Button variant="outline" onClick={onSave} disabled={saving}>
+              {saving ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <Save className="w-4 h-4 mr-1" />}Salvar
+            </Button>
+            <Button variant="outline" onClick={onBack}><ArrowLeft className="w-4 h-4 mr-1" />Voltar aos setores</Button>
+          </div>
+        } />
 
       <Card className="mb-4"><CardContent className="pt-6 space-y-4">
         <h3 className="font-heading font-semibold">Funções</h3>

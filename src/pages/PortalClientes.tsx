@@ -65,7 +65,7 @@ export default function PortalClientes() {
   const [files, setFiles] = useState<File[]>([]);
   const [gerando, setGerando] = useState(false);
   const [progressos, setProgressos] = useState<PortalUploadProgress[]>([]);
-  const [resultado, setResultado] = useState<{ token: string; url: string } | null>(null);
+  const [resultado, setResultado] = useState<{ token: string; url: string; reused?: boolean } | null>(null);
   const [invalidando, setInvalidando] = useState<string | null>(null);
   const [uploadLink, setUploadLink] = useState<LinkRow | null>(null);
   const [uploadContratoId, setUploadContratoId] = useState("");
@@ -142,6 +142,12 @@ export default function PortalClientes() {
     },
   });
 
+  /** Link ativo já existente desta empresa (um portal por empresa). */
+  const linkExistenteEmpresa = useMemo(
+    () => (empresaId ? links.find((l) => l.empresa_id === empresaId && l.ativo) : undefined),
+    [links, empresaId],
+  );
+
   const filtrados = useMemo(() => {
     const q = busca.trim().toLowerCase();
     if (!q) return links;
@@ -206,6 +212,7 @@ export default function PortalClientes() {
         dataReferencia: dataRef || null,
         observacoes: observacoes.trim() || null,
       });
+      const reutilizado = Boolean(link.reused);
 
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
@@ -220,11 +227,15 @@ export default function PortalClientes() {
       }
 
       const url = await resolvePublicPortalUrl(link.token);
-      setResultado({ token: link.token, url });
+      setResultado({ token: link.token, url, reused: reutilizado });
       setGerarOpen(false);
       resetModal();
       void qc.invalidateQueries({ queryKey: ["portal-clientes-links"] });
-      toast.success("Portal gerado com sucesso.");
+      toast.success(
+        reutilizado
+          ? "Arquivos adicionados ao link único desta empresa."
+          : "Portal gerado com sucesso.",
+      );
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Falha ao gerar o portal.");
     } finally {
@@ -326,10 +337,10 @@ export default function PortalClientes() {
     <div className="space-y-6">
       <PageHeader
         title="Portal Clientes"
-        description="Links permanentes para compartilhar documentos com cada empresa"
+        description="Um link por empresa — documentos de todos os contratos no mesmo portal"
         actions={
           <Button onClick={() => { resetModal(); setGerarOpen(true); }}>
-            <Plus className="mr-1.5 h-4 w-4" /> Gerar Link
+            <Plus className="mr-1.5 h-4 w-4" /> Enviar documentos
           </Button>
         }
       />
@@ -466,9 +477,13 @@ export default function PortalClientes() {
       <Dialog open={gerarOpen} onOpenChange={(v) => { if (!gerando) { setGerarOpen(v); if (!v) resetModal(); } }}>
         <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle className="font-heading">Gerar Link — Portal Clientes</DialogTitle>
+            <DialogTitle className="font-heading">Enviar documentos — Portal Clientes</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              Cada empresa tem um único link. Ao escolher o contrato, os PDFs entram nesse mesmo portal,
+              agrupados pelo nome do contrato para o cliente.
+            </p>
             <div className="space-y-1.5">
               <Label>Empresa</Label>
               <Select
@@ -485,6 +500,12 @@ export default function PortalClientes() {
                   ))}
                 </SelectContent>
               </Select>
+              {linkExistenteEmpresa && (
+                <p className="rounded-md border border-accent/30 bg-accent/5 px-2.5 py-2 text-xs text-foreground">
+                  Já existe link ativo desta empresa (<code className="text-[11px]">/p/{linkExistenteEmpresa.token}</code>).
+                  Os arquivos deste envio entram nesse mesmo link.
+                </p>
+              )}
             </div>
             {empresaId && independentePortal ? (
               <p className="text-sm text-muted-foreground">Empresa independente — sem seleção de contrato.</p>
@@ -508,6 +529,9 @@ export default function PortalClientes() {
                     ))}
                   </SelectContent>
                 </Select>
+                <p className="text-[11px] text-muted-foreground">
+                  No portal do cliente, estes arquivos aparecem sob o nome deste contrato.
+                </p>
               </div>
             )}
             <div className="space-y-1.5">
@@ -570,7 +594,7 @@ export default function PortalClientes() {
             </Button>
             <Button type="button" disabled={gerando} onClick={() => void gerar()}>
               {gerando ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Link2 className="mr-1.5 h-4 w-4" />}
-              Gerar Link
+              {linkExistenteEmpresa ? "Adicionar ao link" : "Gerar link"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -670,11 +694,15 @@ export default function PortalClientes() {
       <Dialog open={!!resultado} onOpenChange={(v) => { if (!v) setResultado(null); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="font-heading">Link gerado</DialogTitle>
+            <DialogTitle className="font-heading">
+              {resultado?.reused ? "Arquivos no link da empresa" : "Link gerado"}
+            </DialogTitle>
           </DialogHeader>
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">
-              Link permanente e exclusivo desta empresa. Copie e compartilhe com o cliente.
+              {resultado?.reused
+                ? "Os PDFs foram adicionados ao mesmo link desta empresa. No portal, o cliente vê cada contrato com seus arquivos."
+                : "Link permanente e exclusivo desta empresa. Documentos de todos os contratos ficam neste único endereço."}
             </p>
             <code className="block break-all rounded-lg bg-muted p-3 text-xs">{resultado?.url}</code>
             <p className="text-[11px] text-muted-foreground">

@@ -215,7 +215,10 @@ portalClientesRouter.post(
   }),
 );
 
-/** Cria o registro do link (antes dos uploads) e devolve token curto. */
+/**
+ * Obtém ou cria o link ativo da empresa (um único portal por empresa).
+ * Se já existir link ativo, reutiliza o mesmo token e anexa arquivos via upload.
+ */
 portalClientesRouter.post(
   "/api/portal-clientes/links",
   requireAuth,
@@ -239,25 +242,75 @@ portalClientesRouter.post(
       res.status(404).json({ error: "Empresa não encontrada." });
       return;
     }
+
+    const existing = await pool.query(
+      `select id, token, empresa_id, data_referencia, observacoes, created_at, retained_until
+       from portal_clientes_links
+       where empresa_id = $1 and ativo = true
+       order by created_at desc
+       limit 1`,
+      [empresaId],
+    );
+    if (existing.rows[0]) {
+      const row = existing.rows[0];
+      // Atualiza metadados opcionais sem trocar o token (mesmo link do cliente).
+      if (dataReferencia || observacoes) {
+        const upd = await pool.query(
+          `update portal_clientes_links
+           set data_referencia = coalesce($2, data_referencia),
+               observacoes = case
+                 when $3::text is null or btrim($3) = '' then observacoes
+                 when observacoes is null or btrim(observacoes) = '' then $3
+                 else observacoes
+               end
+           where id = $1
+           returning id, token, empresa_id, data_referencia, observacoes, created_at, retained_until`,
+          [row.id, dataReferencia || null, observacoes],
+        );
+        res.status(200).json({ data: { ...upd.rows[0], reused: true } });
+        return;
+      }
+      res.status(200).json({ data: { ...row, reused: true } });
+      return;
+    }
+
     const token = newShortToken();
     const now = new Date();
     const retained = retainedUntilFrom(now);
-    const ins = await pool.query(
-      `insert into portal_clientes_links
-        (token, empresa_id, data_referencia, observacoes, created_by, created_at, retained_until, ativo)
-       values ($1,$2,$3,$4,$5,$6,$7,true)
-       returning id, token, empresa_id, data_referencia, observacoes, created_at, retained_until`,
-      [
-        token,
-        empresaId,
-        dataReferencia || null,
-        observacoes,
-        req.authUser?.id || null,
-        now.toISOString(),
-        retained.toISOString(),
-      ],
-    );
-    res.status(200).json({ data: ins.rows[0] });
+    try {
+      const ins = await pool.query(
+        `insert into portal_clientes_links
+          (token, empresa_id, data_referencia, observacoes, created_by, created_at, retained_until, ativo)
+         values ($1,$2,$3,$4,$5,$6,$7,true)
+         returning id, token, empresa_id, data_referencia, observacoes, created_at, retained_until`,
+        [
+          token,
+          empresaId,
+          dataReferencia || null,
+          observacoes,
+          req.authUser?.id || null,
+          now.toISOString(),
+          retained.toISOString(),
+        ],
+      );
+      res.status(200).json({ data: { ...ins.rows[0], reused: false } });
+    } catch (error) {
+      // Corrida: outro usuário acabou de criar o link ativo desta empresa.
+      const again = await pool.query(
+        `select id, token, empresa_id, data_referencia, observacoes, created_at, retained_until
+         from portal_clientes_links
+         where empresa_id = $1 and ativo = true
+         order by created_at desc
+         limit 1`,
+        [empresaId],
+      );
+      if (again.rows[0]) {
+        res.status(200).json({ data: { ...again.rows[0], reused: true } });
+        return;
+      }
+      const message = error instanceof Error ? error.message : "Falha ao criar link.";
+      res.status(400).json({ error: message });
+    }
   }),
 );
 

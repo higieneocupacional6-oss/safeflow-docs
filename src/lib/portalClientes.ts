@@ -231,9 +231,22 @@ export async function criarPortalLink(opts: {
   empresaId: string;
   dataReferencia?: string | null;
   observacoes?: string | null;
-}): Promise<{ id: string; token: string; created_at: string; retained_until: string }> {
+}): Promise<{
+  id: string;
+  token: string;
+  created_at: string;
+  retained_until: string;
+  /** true = já existia link ativo da empresa; arquivos vão para o mesmo portal. */
+  reused?: boolean;
+}> {
   const result = await apiRequest<{
-    data: { id: string; token: string; created_at: string; retained_until: string };
+    data: {
+      id: string;
+      token: string;
+      created_at: string;
+      retained_until: string;
+      reused?: boolean;
+    };
   }>("/api/portal-clientes/links", {
     method: "POST",
     csrf: true,

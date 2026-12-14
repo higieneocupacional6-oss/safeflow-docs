@@ -1,6 +1,6 @@
 import { formatDateOnly } from "@/lib/dateOnly";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useParams, Link, useLocation } from "react-router-dom";
+import { useParams, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/PageHeader";
@@ -31,6 +31,8 @@ import { gerarDocxPsicossocial } from "@/lib/psicoRelatorioDocx";
 import { sortGroupsNumerically } from "@/lib/sortGes";
 import { carregarSetoresPsicossocial, vinculosDoCadastro } from "@/lib/psicoCadastroAtual";
 import { useSetoresFuncoesSync } from "@/hooks/useSetoresFuncoesSync";
+import { useDraftAutosave, type DraftSaveStatus } from "@/hooks/useDraftAutosave";
+import { useSaveGate } from "@/hooks/useSaveGate";
 import { saveAs } from "file-saver";
 import { MetodologiaModal, type MetodologiaInfo } from "@/components/psico/MetodologiaModal";
 import { montarContexto, gerarTextosIa } from "@/lib/psicoIa";
@@ -73,8 +75,10 @@ function Chip({ label, valor, className }: { label: string; valor: number; class
 export default function PsicossocialRelatorio() {
   const { empresaId, contratoId, avaliacaoId } = useParams();
   const location = useLocation();
+  const navigate = useNavigate();
   const usarIa = Boolean((location.state as any)?.usarIa);
   const [salvando, setSalvando] = useState(false);
+  const [saveState, setSaveState] = useState<DraftSaveStatus>("idle");
   const [gerandoWord, setGerandoWord] = useState(false);
   const [metOpen, setMetOpen] = useState(false);
   const [pronto, setPronto] = useState(false);
@@ -372,32 +376,54 @@ export default function PsicossocialRelatorio() {
   };
 
 
+  const psicoDraftRef = useRef({
+    ident, metInfo, metodologia, grupos, medidas, medidasExcluidas, conclusao, introPlano, registros,
+  });
+  psicoDraftRef.current = {
+    ident, metInfo, metodologia, grupos, medidas, medidasExcluidas, conclusao, introPlano, registros,
+  };
+
   const persistirRelatorio = async (
     proximasMedidas = medidasPlano,
     proximasExcluidas = medidasExcluidas,
     mostrarSucesso = true,
+    opts?: { syncCadastro?: boolean },
   ) => {
     setSalvando(true);
+    setSaveState("saving");
     try {
-    const gruposAtuais = await atualizarCadastro();
+    const draft = psicoDraftRef.current;
+    const syncCadastro = opts?.syncCadastro !== false;
+    const gruposAtuais = syncCadastro ? await atualizarCadastro() : draft.grupos;
     const dados = {
-      ident, metInfo, metodologia, grupos: gruposAtuais,
+      ident: draft.ident,
+      metInfo: draft.metInfo,
+      metodologia: draft.metodologia,
+      grupos: gruposAtuais,
       medidas: mesclarMedidasPlano(gruposAtuais, proximasMedidas, proximasExcluidas),
-      medidasExcluidas: proximasExcluidas, conclusao, introPlano, registros,
+      medidasExcluidas: proximasExcluidas,
+      conclusao: draft.conclusao,
+      introPlano: draft.introPlano,
+      registros: draft.registros,
     };
     const { error } = await supabase.from("psico_relatorios").upsert({
       avaliacao_id: avaliacao?.id,
       empresa_id: empresaRef,
       contrato_id: contratoRef,
-      versao: registros.versao || "1.0",
+      versao: draft.registros?.versao || "1.0",
       dados: dados as any,
     } as any, { onConflict: "avaliacao_id" });
-    setSalvando(false);
-    if (error) { toast.error(error.message); return false; }
+    if (error) {
+      setSaveState("error");
+      if (mostrarSucesso) toast.error(error.message);
+      return false;
+    }
+    setSaveState("saved");
     if (mostrarSucesso) toast.success("Relatório salvo.");
     return true;
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Não foi possível consultar o cadastro atual.");
+      setSaveState("error");
+      if (mostrarSucesso) toast.error(error instanceof Error ? error.message : "Não foi possível consultar o cadastro atual.");
       return false;
     } finally {
       setSalvando(false);
@@ -405,6 +431,69 @@ export default function PsicossocialRelatorio() {
   };
 
   const salvar = async () => { await persistirRelatorio(); };
+
+  const { flush } = useDraftAutosave({
+    enabled: pronto && !!avaliacao?.id,
+    deps: [ident, metInfo, metodologia, grupos, medidasPlano, medidasExcluidas, conclusao, introPlano, registros],
+    debounceMs: 1500,
+    offline: {
+      scopeKey: `psico-rel:${avaliacao?.id}`,
+      getSnapshot: () => ({ ...psicoDraftRef.current }),
+      send: async (snap) => {
+        psicoDraftRef.current = {
+          ident: snap.ident || {},
+          metInfo: snap.metInfo || { periodo: "", participacao: "", observacao: "" },
+          metodologia: snap.metodologia || "",
+          grupos: Array.isArray(snap.grupos) ? snap.grupos : [],
+          medidas: Array.isArray(snap.medidas) ? snap.medidas : [],
+          medidasExcluidas: Array.isArray(snap.medidasExcluidas) ? snap.medidasExcluidas : [],
+          conclusao: snap.conclusao || "",
+          introPlano: snap.introPlano || "",
+          registros: snap.registros || {},
+        };
+        const ok = await persistirRelatorio(
+          mesclarMedidasPlano(
+            psicoDraftRef.current.grupos,
+            psicoDraftRef.current.medidas,
+            psicoDraftRef.current.medidasExcluidas,
+          ),
+          psicoDraftRef.current.medidasExcluidas,
+          false,
+          { syncCadastro: false },
+        );
+        if (!ok) throw new Error("Falha ao sincronizar relatório psicossocial");
+      },
+      onRestorePending: (snap) => {
+        setIdent(snap.ident || {});
+        setMetInfo(snap.metInfo || { periodo: "", participacao: "", observacao: "" });
+        setMetodologia(snap.metodologia || "");
+        setGrupos(Array.isArray(snap.grupos) ? snap.grupos : []);
+        setMedidas(Array.isArray(snap.medidas) ? snap.medidas : []);
+        setMedidasExcluidas(Array.isArray(snap.medidasExcluidas) ? snap.medidasExcluidas : []);
+        setConclusao(snap.conclusao || "");
+        setIntroPlano(snap.introPlano || "");
+        setRegistros(snap.registros || { aplicador: "", responsavel_empresa: "", data: "", versao: "1.0" });
+        psicoDraftRef.current = {
+          ident: snap.ident || {},
+          metInfo: snap.metInfo || { periodo: "", participacao: "", observacao: "" },
+          metodologia: snap.metodologia || "",
+          grupos: Array.isArray(snap.grupos) ? snap.grupos : [],
+          medidas: Array.isArray(snap.medidas) ? snap.medidas : [],
+          medidasExcluidas: Array.isArray(snap.medidasExcluidas) ? snap.medidasExcluidas : [],
+          conclusao: snap.conclusao || "",
+          introPlano: snap.introPlano || "",
+          registros: snap.registros || {},
+        };
+      },
+    },
+    onStatus: setSaveState,
+  });
+
+  const { guardExit } = useSaveGate({
+    enabled: pronto && !!avaliacao?.id,
+    status: saveState,
+    flush,
+  });
 
   const excluirMedida = async () => {
     if (!medidaParaExcluir) return;
@@ -514,10 +603,17 @@ export default function PsicossocialRelatorio() {
   return (
     <div className="max-w-7xl mx-auto px-6 md:px-10 py-8 space-y-8 print:p-0">
       <div className="flex items-center justify-between gap-2">
-        <Link to={`/psicossocial/${empresaId}/${contratoId}/avaliacao/${avaliacaoId}`}>
-          <Button variant="ghost" size="sm"><ArrowLeft className="w-4 h-4 mr-1" />Voltar</Button>
-        </Link>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => void guardExit(() => navigate(`/psicossocial/${empresaId}/${contratoId}/avaliacao/${avaliacaoId}`))}
+        >
+          <ArrowLeft className="w-4 h-4 mr-1" />Voltar
+        </Button>
         <div className="flex gap-2">
+          <span className="text-xs text-muted-foreground self-center">
+            {saveState === "saving" ? "Salvando..." : saveState === "offline" ? "Offline — rascunho local" : saveState === "pending" ? "Pendente de sync" : saveState === "saved" ? "Rascunho salvo" : saveState === "error" ? "Erro ao salvar" : ""}
+          </span>
           <Button variant="outline" onClick={salvar} disabled={salvando}>
             {salvando ? <Loader2 className="w-4 h-4 mr-1.5 animate-spin" /> : <Save className="w-4 h-4 mr-1.5" />}
             Salvar edições

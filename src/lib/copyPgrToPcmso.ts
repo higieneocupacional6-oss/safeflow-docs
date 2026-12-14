@@ -233,7 +233,7 @@ export async function buildSetoresFromEmpresa(empresaId: string, contratoId?: st
   }));
 }
 
-async function getLatestPgrSnapshot(empresaId: string, contratoId?: string): Promise<any | null> {
+export async function getLatestPgrSnapshot(empresaId: string, contratoId?: string): Promise<any | null> {
   let q = supabase
     .from("documentos").select("id,draft_snapshot")
     .eq("tipo", "PGR")
@@ -244,10 +244,8 @@ async function getLatestPgrSnapshot(empresaId: string, contratoId?: string): Pro
   return data?.draft_snapshot || null;
 }
 
-export async function copyPgrSnapshotIntoSetores(
-  empresaId: string, base: PcmsoSetor[], contratoId?: string
-): Promise<PcmsoSetor[]> {
-  const snap = await getLatestPgrSnapshot(empresaId, contratoId);
+/** Mescla agentes do PGR sem apagar exames/campos já preenchidos no PCMSO. */
+export function mergePgrAgentsIntoSetores(base: PcmsoSetor[], snap: any | null): PcmsoSetor[] {
   if (!snap) return base.map(normalizePcmsoSetor);
   const pgrSetores = snap?.setores && typeof snap.setores === "object" ? snap.setores : {};
   return base.map((s) => {
@@ -262,6 +260,13 @@ export async function copyPgrSnapshotIntoSetores(
     });
     return copy;
   });
+}
+
+export async function copyPgrSnapshotIntoSetores(
+  empresaId: string, base: PcmsoSetor[], contratoId?: string
+): Promise<PcmsoSetor[]> {
+  const snap = await getLatestPgrSnapshot(empresaId, contratoId);
+  return mergePgrAgentsIntoSetores(base, snap);
 }
 
 export async function copyPgrEpiBlocos(empresaId: string, contratoId?: string): Promise<PcmsoEpiBloco[]> {

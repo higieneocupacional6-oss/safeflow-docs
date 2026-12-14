@@ -1,6 +1,8 @@
 import { formatDateOnly } from "@/lib/dateOnly";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { useDraftAutosave, type DraftSaveStatus } from "@/hooks/useDraftAutosave";
+import { useSaveGate } from "@/hooks/useSaveGate";
 import {
   ArrowLeft, Plus, Trash2, Loader2, Save, FileText, CheckCircle2,
   FileDown, Sparkles, PenLine, ImagePlus, Link2,
@@ -151,7 +153,15 @@ export default function AepWizard() {
   const [aepId, setAepId] = useState<string | null>(null);
   const [docId, setDocId] = useState<string | null>(documentoId || null);
   const [saving, setSaving] = useState(false);
+  const [saveState, setSaveState] = useState<DraftSaveStatus>("idle");
   const [loading, setLoading] = useState(!!documentoId);
+  const setoresAepRef = useRef(setoresAep);
+  setoresAepRef.current = setoresAep;
+  const draftAepRef = useRef({
+    empresaId: "", contratoId: "", empresaNome: "", responsavelTecnico: "",
+    crea: "", cargo: "", dataElaboracao: "", alteracoes: "", revisoes: [] as Revisao[],
+    aepId: null as string | null, docId: null as string | null,
+  });
 
   const [showGerar, setShowGerar] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState("");
@@ -253,6 +263,10 @@ export default function AepWizard() {
   const contrato: any = (contratosEmpresa as any[]).find((c) => c.id === contratoId) || {};
   const empresaNome = empresa.razao_social || empresa.nome_fantasia || "";
   const allSetoresSalvos = setoresAep.length > 0 && setoresAep.every((s) => s._salvo);
+  draftAepRef.current = {
+    empresaId, contratoId, empresaNome, responsavelTecnico, crea, cargo,
+    dataElaboracao, alteracoes, revisoes, aepId, docId,
+  };
 
   // ───────────── Carregar existente ─────────────
   useEffect(() => {
@@ -356,60 +370,73 @@ export default function AepWizard() {
   };
 
   // ───────────── Persistência ─────────────
-  const persist = async (status: "rascunho" | "concluido", silent = false, setores = setoresAep): Promise<string | null> => {
-    if (!empresaId) {
+  const persist = async (status: "rascunho" | "concluido", silent = false, setoresOverride?: SetorAep[]): Promise<string | null> => {
+    const d = draftAepRef.current;
+    const empresaIdNow = d.empresaId || empresaId;
+    if (!empresaIdNow) {
       if (!silent) toast.error("Selecione a empresa");
       return null;
     }
-    if (status === "concluido" && (!responsavelTecnico.trim() || !dataElaboracao)) {
+    const responsavelNow = d.responsavelTecnico || responsavelTecnico;
+    const dataElabNow = d.dataElaboracao || dataElaboracao;
+    if (status === "concluido" && (!responsavelNow.trim() || !dataElabNow)) {
       toast.error("Preencha responsável técnico e data de elaboração");
       return null;
     }
+    const setores = setoresOverride ?? setoresAepRef.current;
     setSaving(true);
+    setSaveState("saving");
     try {
-      let docIdLocal = docId;
+      let docIdLocal = d.docId || docId;
+      const contratoNow = d.contratoId || contratoId || null;
+      const empresaNomeNow = d.empresaNome || empresaNome;
       if (!docIdLocal) {
         const { data: doc, error: docErr } = await supabase
           .from("documentos")
-          .insert({ tipo: "AEP", empresa_id: empresaId, empresa_nome: empresaNome, contrato_id: contratoId || null, status })
+          .insert({ tipo: "AEP", empresa_id: empresaIdNow, empresa_nome: empresaNomeNow, contrato_id: contratoNow, status })
           .select()
           .single();
         if (docErr) throw docErr;
         docIdLocal = doc.id;
         setDocId(docIdLocal);
+        draftAepRef.current.docId = docIdLocal;
       } else {
         await supabase
           .from("documentos")
-          .update({ empresa_id: empresaId, empresa_nome: empresaNome, contrato_id: contratoId || null, status })
+          .update({ empresa_id: empresaIdNow, empresa_nome: empresaNomeNow, contrato_id: contratoNow, status })
           .eq("id", docIdLocal);
       }
 
       const payload: any = {
         documento_id: docIdLocal,
-        empresa_id: empresaId,
-        contrato_id: contratoId || null,
-        responsavel_tecnico: responsavelTecnico,
-        crea,
-        cargo,
-        data_elaboracao: dataElaboracao || null,
-        alteracoes_documento: alteracoes,
-        revisoes,
+        empresa_id: empresaIdNow,
+        contrato_id: contratoNow,
+        responsavel_tecnico: responsavelNow,
+        crea: d.crea || crea,
+        cargo: d.cargo || cargo,
+        data_elaboracao: dataElabNow || null,
+        alteracoes_documento: d.alteracoes || alteracoes,
+        revisoes: d.revisoes.length ? d.revisoes : revisoes,
         setores,
         status,
       };
 
-      if (aepId) {
-        const { error } = await (supabase as any).from("aep_documentos").update(payload).eq("id", aepId);
+      const aepIdNow = d.aepId || aepId;
+      if (aepIdNow) {
+        const { error } = await (supabase as any).from("aep_documentos").update(payload).eq("id", aepIdNow);
         if (error) throw error;
       } else {
         const { data, error } = await (supabase as any).from("aep_documentos").insert(payload).select().single();
         if (error) throw error;
         setAepId(data.id);
+        draftAepRef.current.aepId = data.id;
       }
 
+      setSaveState("saved");
       if (!silent) toast.success(status === "concluido" ? "AEP finalizada!" : "Rascunho salvo");
       return docIdLocal;
     } catch (e: any) {
+      setSaveState("error");
       toast.error("Erro ao salvar: " + e.message);
       return null;
     } finally {
@@ -434,6 +461,70 @@ export default function AepWizard() {
     toast.success(`Setor "${setor.setor_nome}" salvo`);
     await persist("rascunho", true, next);
   };
+
+  const { flush } = useDraftAutosave({
+    enabled: !loading && !!empresaId && !iaLoading,
+    deps: [setoresAep, responsavelTecnico, crea, cargo, dataElaboracao, alteracoes, revisoes, contratoId, editingSetorIdx],
+    offline: {
+      scopeKey: `aep:${docId || aepId || `tmp-${empresaId}-${contratoId || "x"}`}`,
+      getSnapshot: () => ({
+        ...draftAepRef.current,
+        setores: setoresAepRef.current,
+      }),
+      send: async (snap) => {
+        draftAepRef.current = {
+          empresaId: snap.empresaId,
+          contratoId: snap.contratoId,
+          empresaNome: snap.empresaNome,
+          responsavelTecnico: snap.responsavelTecnico,
+          crea: snap.crea,
+          cargo: snap.cargo,
+          dataElaboracao: snap.dataElaboracao,
+          alteracoes: snap.alteracoes,
+          revisoes: snap.revisoes,
+          aepId: snap.aepId,
+          docId: snap.docId,
+        };
+        setoresAepRef.current = snap.setores || [];
+        const id = await persist("rascunho", true, snap.setores);
+        if (!id) throw new Error("Falha ao sincronizar AEP");
+      },
+      onRestorePending: (snap) => {
+        setEmpresaId(snap.empresaId || "");
+        setContratoId(snap.contratoId || "");
+        setResponsavelTecnico(snap.responsavelTecnico || "");
+        setCrea(snap.crea || "");
+        setCargo(snap.cargo || "");
+        setDataElaboracao(snap.dataElaboracao || "");
+        setAlteracoes(snap.alteracoes || "");
+        setRevisoes(Array.isArray(snap.revisoes) ? snap.revisoes : []);
+        setSetoresAep(Array.isArray(snap.setores) ? snap.setores : []);
+        if (snap.docId) setDocId(snap.docId);
+        if (snap.aepId) setAepId(snap.aepId);
+        draftAepRef.current = {
+          empresaId: snap.empresaId || "",
+          contratoId: snap.contratoId || "",
+          empresaNome: snap.empresaNome || "",
+          responsavelTecnico: snap.responsavelTecnico || "",
+          crea: snap.crea || "",
+          cargo: snap.cargo || "",
+          dataElaboracao: snap.dataElaboracao || "",
+          alteracoes: snap.alteracoes || "",
+          revisoes: Array.isArray(snap.revisoes) ? snap.revisoes : [],
+          aepId: snap.aepId || null,
+          docId: snap.docId || null,
+        };
+        setoresAepRef.current = Array.isArray(snap.setores) ? snap.setores : [];
+      },
+    },
+    onStatus: setSaveState,
+  });
+
+  const { guardExit } = useSaveGate({
+    enabled: !loading && !!empresaId,
+    status: saveState,
+    flush,
+  });
 
   // ───────────── IA ─────────────
   const addFotos = async (files: FileList | null) => {
@@ -1054,7 +1145,7 @@ export default function AepWizard() {
     return (
       <div className="max-w-5xl mx-auto pb-20">
         <div className="flex items-center gap-3 mb-6">
-          <Button variant="ghost" size="icon" onClick={() => setEditingSetorIdx(null)}>
+          <Button variant="ghost" size="icon" onClick={() => void guardExit(() => setEditingSetorIdx(null))}>
             <ArrowLeft className="w-5 h-5" />
           </Button>
           <div className="flex-1">
@@ -1629,7 +1720,7 @@ export default function AepWizard() {
   return (
     <div className="max-w-5xl mx-auto pb-20">
       <div className="flex items-center gap-3 mb-6">
-        <Button variant="ghost" size="icon" onClick={() => navigate("/documentos")}>
+        <Button variant="ghost" size="icon" onClick={() => void guardExit(() => navigate("/documentos"))}>
           <ArrowLeft className="w-5 h-5" />
         </Button>
         <div className="flex-1">
@@ -1813,6 +1904,9 @@ export default function AepWizard() {
       </Card>
 
       <div className="flex justify-end gap-2 sticky bottom-4 bg-background/80 backdrop-blur p-3 rounded-xl border border-border">
+        <span className="mr-auto text-xs text-muted-foreground self-center">
+          {saveState === "saving" ? "Salvando..." : saveState === "offline" ? "Offline — rascunho local" : saveState === "pending" ? "Pendente de sync" : saveState === "saved" ? "Rascunho salvo" : saveState === "error" ? "Erro ao salvar" : ""}
+        </span>
         <Button variant="outline" onClick={() => persist("rascunho")} disabled={saving}>
           {saving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
           Salvar rascunho

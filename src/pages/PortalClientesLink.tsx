@@ -84,10 +84,12 @@ export default function PortalClientesLink() {
     for (const a of (link?.portal_clientes_arquivos || []) as ArquivoRow[]) {
       const key = a.contrato_id;
       if (!map.has(key)) {
+        const numero = a.contratos?.numero_contrato || "(sem número)";
+        const nome = a.contratos?.nome_contratante || "";
         map.set(key, {
           id: key,
-          titulo: a.contratos?.numero_contrato || "(sem número)",
-          subtitulo: a.contratos?.nome_contratante || "",
+          titulo: nome ? `${numero} — ${nome}` : `Contrato ${numero}`,
+          subtitulo: nome ? `Contrato ${numero}` : "",
           arquivos: [],
         });
       }

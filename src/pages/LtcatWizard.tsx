@@ -144,6 +144,27 @@ const buildPessoaFuncaoKey = (row: any) => {
   return `${funcaoId}|${colaborador}`;
 };
 
+/** Agrupa avaliações do mesmo cartão de risco (setor+agente+técnica…), sem olhar colaborador. */
+const buildRiskGroupKey = (row: {
+  setor_id?: string;
+  agente_id?: string;
+  tipo_avaliacao?: string;
+  tipo_agente?: string;
+  tecnica_id?: string;
+  tipo_exposicao?: string;
+  descricao_tecnica?: string;
+}) =>
+  [
+    row.setor_id || "",
+    row.agente_id || "",
+    row.tipo_avaliacao || "",
+    row.tipo_agente || "",
+    row.tecnica_id || "",
+    row.tipo_exposicao || "",
+    row.descricao_tecnica || "",
+  ].join("|");
+
+/** Remove só linhas com o mesmo id estável — nunca colapsa por nome/data/resultado iguais. */
 const dedupeRows = <T,>(rows: T[], getKey: (row: T) => string) => {
   const seen = new Set<string>();
   return rows.filter((row, index) => {
@@ -154,6 +175,8 @@ const dedupeRows = <T,>(rows: T[], getKey: (row: T) => string) => {
     return true;
   });
 };
+
+const rowStableId = (row: any) => String(row?.id || "").trim();
 
 // O DOCX é um pacote de arquivos XML 1.0. Caracteres de controle e os
 // não-caracteres U+FFFE/U+FFFF podem vir de textos colados no cadastro e
@@ -188,45 +211,46 @@ const mergeLoadedRiscos = (rows: RiscoEntry[]): RiscoEntry[] => {
   const grouped = new Map<string, RiscoEntry>();
 
   rows.forEach((row) => {
-    const groupKey = [row.setor_id || "", row.agente_id || "", row.tipo_avaliacao || "", row.tipo_agente || "", row.tecnica_id || "", row.tipo_exposicao || "", row.descricao_tecnica || ""].join("|");
+    const groupKey = buildRiskGroupKey(row);
     const current = grouped.get(groupKey);
 
     if (!current) {
       grouped.set(groupKey, {
         ...row,
-        items: dedupeRows([...(row.items || [])], (item: any) => item.id || buildPessoaFuncaoKey(item)),
-        resultados_detalhados: [...(row.resultados_detalhados || [])],
-        resultados_componentes: [...(row.resultados_componentes || [])],
-        resultados_vibracao: [...(row.resultados_vibracao || [])],
-        resultados_calor: [...(row.resultados_calor || [])],
-        equipamentos_avaliacao: [...(row.equipamentos_avaliacao || [])],
+        // Deduplica só por id: mesmo colaborador / mesma data / mesmo valor são linhas distintas.
+        items: dedupeRows([...(row.items || [])], (item: any) => rowStableId(item) || `__idx_${item?.colaborador || ""}`),
+        resultados_detalhados: dedupeRows([...(row.resultados_detalhados || [])], (item: any) => rowStableId(item)),
+        resultados_componentes: dedupeRows([...(row.resultados_componentes || [])], (item: any) => rowStableId(item)),
+        resultados_vibracao: dedupeRows([...(row.resultados_vibracao || [])], (item: any) => rowStableId(item)),
+        resultados_calor: dedupeRows([...(row.resultados_calor || [])], (item: any) => rowStableId(item)),
+        equipamentos_avaliacao: dedupeRows([...(row.equipamentos_avaliacao || [])], (item: any) => rowStableId(item)),
       });
       return;
     }
 
     current.items = dedupeRows(
       [...(current.items || []), ...(row.items || [])],
-      (item: any) => buildPessoaFuncaoKey(item) || item.id,
+      (item: any) => rowStableId(item),
     );
     current.resultados_detalhados = dedupeRows(
       [...(current.resultados_detalhados || []), ...(row.resultados_detalhados || [])],
-      (item: any) => item.id || `${buildPessoaFuncaoKey(item)}|${item?.data_avaliacao || ""}|${item?.resultado || ""}`,
+      (item: any) => rowStableId(item),
     );
     current.resultados_componentes = dedupeRows(
       [...(current.resultados_componentes || []), ...(row.resultados_componentes || [])],
-      (item: any) => item.id || `${buildPessoaFuncaoKey(item)}|${item?.data_avaliacao || ""}|${item?.componente || item?.componente_avaliado || ""}|${item?.resultado || ""}`,
+      (item: any) => rowStableId(item),
     );
     current.resultados_vibracao = dedupeRows(
       [...(current.resultados_vibracao || []), ...(row.resultados_vibracao || [])],
-      (item: any) => item.id || `${buildPessoaFuncaoKey(item)}|${item?.data_avaliacao || ""}|${item?.tipo || ""}|${item?.aren_resultado || item?.aren || ""}|${item?.vdvr_resultado || item?.vdvr || ""}`,
+      (item: any) => rowStableId(item),
     );
     current.resultados_calor = dedupeRows(
       [...(current.resultados_calor || []), ...(row.resultados_calor || [])],
-      (item: any) => item.id || `${buildPessoaFuncaoKey(item)}|${item?.data_avaliacao || ""}|${item?.ibutg_resultado || item?.ibutg_medido || ""}`,
+      (item: any) => rowStableId(item),
     );
     current.equipamentos_avaliacao = dedupeRows(
       [...(current.equipamentos_avaliacao || []), ...(row.equipamentos_avaliacao || [])],
-      (item: any) => item.id || `${item?.serie_equipamento || ""}|${item?.nome_equipamento || ""}|${item?.data_avaliacao || ""}`,
+      (item: any) => rowStableId(item),
     );
 
     current.codigo_esocial = current.codigo_esocial || row.codigo_esocial;
@@ -736,6 +760,8 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
   });
 
   const [editingRiskId, setEditingRiskId] = useState<string | null>(null);
+  /** Ao editar um cartão, todas as avaliações irmãs (mesmo agente/setor) são substituídas no save. */
+  const editingSiblingIdsRef = useRef<string[]>([]);
   const [deleteItemsModalOpen, setDeleteItemsModalOpen] = useState(false);
   const [riskToDeleteItems, setRiskToDeleteItems] = useState<RiscoEntry | null>(null);
   const [selectedItemsToDelete, setSelectedItemsToDelete] = useState<string[]>([]);
@@ -1431,41 +1457,17 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
             aposentadoria_especial: av.aposentadoria_especial || "",
             resultados_detalhados: (resByAv[av.id] || []).map(r => hydrateRow({ ...r, id: r.id })),
             resultados_componentes: (() => {
-              // Reagrupa linhas planas do DB em grupos por colaborador+função (formato esperado pela UI/Modal Amostra)
+              // Uma amostra por avaliação: mesmo colaborador/data/valores em outras
+              // avaliações permanecem linhas independentes (não colapsar por nome).
               const flat = (compByAv[av.id] || []).map(r => hydrateRow({ ...r, id: r.id }));
-              const groups = new Map<string, any>();
-              flat.forEach((r: any) => {
-                const k = `${r.funcao_id || ""}|${(r.colaborador || "").trim().toLowerCase()}`;
-                let g = groups.get(k);
-                if (!g) {
-                  g = {
-                    id: crypto.randomUUID(),
-                    colaborador: r.colaborador || "",
-                    funcao_id: r.funcao_id || "",
-                    funcao_nome: r.funcao_nome || "",
-                    data_avaliacao: r.data_avaliacao || "",
-                    cod_gfip: r.cod_gfip || "",
-                    numero_serie_bomba: r.numero_serie_bomba || "",
-                    amostrador: r.amostrador || "",
-                    descricao_avaliacao: r.descricao_avaliacao || "",
-                    componentes: [] as any[],
-                  };
-                  groups.set(k, g);
-                } else {
-                  if (!g.numero_serie_bomba && r.numero_serie_bomba) g.numero_serie_bomba = r.numero_serie_bomba;
-                  if (!g.amostrador && r.amostrador) g.amostrador = r.amostrador;
-                }
+              if (!flat.length) return [];
+              const head = flat[0];
+              const componentes = flat.flatMap((r: any) => {
                 const compNome = (r.componente || "").toString();
                 const compRes = r.resultado;
                 const compLT = r.limite_tolerancia;
-                // Skip linhas-fantasma legadas (sem nome, sem resultado, sem LT)
-                if (!compNome && (compRes == null || compRes === "") && (compLT == null || compLT === "")) return;
-                // 🛡️ ANTI-DUPLICAÇÃO: ignora linhas legadas idênticas já carregadas
-                const __dupKey = `${compNome}|${compRes ?? ""}|${compLT ?? ""}|${r.cas || ""}|${r.tempo_coleta || ""}`;
-                g.__keys ||= new Set<string>();
-                if (g.__keys.has(__dupKey)) return;
-                g.__keys.add(__dupKey);
-                g.componentes.push({
+                if (!compNome && (compRes == null || compRes === "") && (compLT == null || compLT === "")) return [];
+                return [{
                   id: r.id || crypto.randomUUID(),
                   componente: compNome,
                   cas: r.cas || "",
@@ -1479,9 +1481,20 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
                   situacao: r.situacao || "",
                   cod_gfip: r.cod_gfip || "",
                   amostrador: r.amostrador || "",
-                });
+                }];
               });
-              return Array.from(groups.values()).map(({ __keys, ...g }: any) => g);
+              return [{
+                id: av.id,
+                colaborador: head.colaborador || av.colaborador || "",
+                funcao_id: head.funcao_id || av.funcao_id || "",
+                funcao_nome: head.funcao_nome || funcao?.nome_funcao || "",
+                data_avaliacao: head.data_avaliacao || av.data_avaliacao || "",
+                cod_gfip: head.cod_gfip || "",
+                numero_serie_bomba: head.numero_serie_bomba || "",
+                amostrador: head.amostrador || "",
+                descricao_avaliacao: head.descricao_avaliacao || "",
+                componentes,
+              }];
             })(),
             resultados_vibracao: (vibByAv[av.id] || []).map(r => hydrateRow({ ...r, id: r.id })),
               resultados_calor: (calorByAv[av.id] || []).map(r => {
@@ -1659,54 +1672,64 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
   const openRiskModal = (setor: any, editRisk?: RiscoEntry) => {
     setCurrentRiskSetor(setor);
     if (editRisk) {
-      setEditingRiskId(editRisk.id);
+      const siblings = riscos.filter((r) => buildRiskGroupKey(r) === buildRiskGroupKey(editRisk));
+      const group = siblings.length > 0 ? siblings : [editRisk];
+      const primary = group.find((r) => r.id === editRisk.id) || group[0];
+      editingSiblingIdsRef.current = group.map((r) => r.id).filter(Boolean);
+      setEditingRiskId(primary.id);
       setRiskForm({
-        items: editRisk.items.map(i => ({ id: i.id as `${string}-${string}-${string}-${string}-${string}`, colaborador: i.colaborador, funcao_id: i.funcao_id, funcao_nome: i.funcao_nome })),
-        tipo_avaliacao: editRisk.tipo_avaliacao,
-        tipo_agente: editRisk.tipo_agente,
-        agente_id: editRisk.agente_id,
-        agente_nome: editRisk.agente_nome,
-        codigo_esocial: editRisk.codigo_esocial,
-        descricao_esocial: editRisk.descricao_esocial,
-        propagacao: editRisk.propagacao,
-        tipo_exposicao: editRisk.tipo_exposicao,
-        fonte_geradora: editRisk.fonte_geradora,
-        danos_saude: editRisk.danos_saude,
-        medidas_controle: editRisk.medidas_controle,
-        descricao_tecnica: editRisk.descricao_tecnica,
-        tecnica_id: editRisk.tecnica_id,
-        equipamento_id: editRisk.equipamento_id,
-        resultado: editRisk.resultado,
-        unidade_resultado_id: editRisk.unidade_resultado_id,
-        limite_tolerancia: editRisk.limite_tolerancia,
-        unidade_limite_id: editRisk.unidade_limite_id,
-        resultados_detalhados: editRisk.resultados_detalhados || [],
-        resultados_componentes: editRisk.resultados_componentes || [],
-        resultados_vibracao: editRisk.resultados_vibracao || [],
-        resultados_calor: editRisk.resultados_calor || [],
-        funcoes_ges: editRisk.funcoes_ges || "",
-        data_avaliacao: editRisk.data_avaliacao || "",
-        equipamentos_avaliacao: editRisk.equipamentos_avaliacao || [],
-        tempo_coleta: (editRisk as any).tempo_coleta || "",
-        unidade_tempo_coleta: (editRisk as any).unidade_tempo_coleta || "",
-        parecer_tecnico: editRisk.parecer_tecnico || "",
-        aposentadoria_especial: editRisk.aposentadoria_especial || "",
-        epi_epc_id: editRisk.epi_epc_id || "",
-        nen_calc: (editRisk as any).nen_calc,
-        quimico_calc: (editRisk as any).quimico_calc,
+        items: group.flatMap((r) => r.items || []).map((i) => ({
+          id: i.id as `${string}-${string}-${string}-${string}-${string}`,
+          colaborador: i.colaborador,
+          funcao_id: i.funcao_id,
+          funcao_nome: i.funcao_nome,
+        })),
+        tipo_avaliacao: primary.tipo_avaliacao,
+        tipo_agente: primary.tipo_agente,
+        agente_id: primary.agente_id,
+        agente_nome: primary.agente_nome,
+        codigo_esocial: primary.codigo_esocial,
+        descricao_esocial: primary.descricao_esocial,
+        propagacao: primary.propagacao,
+        tipo_exposicao: primary.tipo_exposicao,
+        fonte_geradora: primary.fonte_geradora,
+        danos_saude: primary.danos_saude,
+        medidas_controle: primary.medidas_controle,
+        descricao_tecnica: primary.descricao_tecnica,
+        tecnica_id: primary.tecnica_id,
+        equipamento_id: primary.equipamento_id,
+        resultado: primary.resultado,
+        unidade_resultado_id: primary.unidade_resultado_id,
+        limite_tolerancia: primary.limite_tolerancia,
+        unidade_limite_id: primary.unidade_limite_id,
+        resultados_detalhados: group.flatMap((r) => r.resultados_detalhados || []),
+        resultados_componentes: group.flatMap((r) => r.resultados_componentes || []),
+        resultados_vibracao: group.flatMap((r) => r.resultados_vibracao || []),
+        resultados_calor: group.flatMap((r) => r.resultados_calor || []),
+        funcoes_ges: primary.funcoes_ges || "",
+        data_avaliacao: primary.data_avaliacao || "",
+        equipamentos_avaliacao: group.flatMap((r) => r.equipamentos_avaliacao || []),
+        tempo_coleta: (primary as any).tempo_coleta || "",
+        unidade_tempo_coleta: (primary as any).unidade_tempo_coleta || "",
+        parecer_tecnico: primary.parecer_tecnico || "",
+        aposentadoria_especial: primary.aposentadoria_especial || "",
+        epi_epc_id: primary.epi_epc_id || "",
+        nen_calc: (primary as any).nen_calc,
+        quimico_calc: (primary as any).quimico_calc,
       } as any);
       setEpiEpcRiskForm({
-        epi_id: editRisk.epi_id || "",
-        epi_ca: editRisk.epi_ca || "",
-        epi_atenuacao: editRisk.epi_atenuacao || "",
-        epi_eficaz: editRisk.epi_eficaz || "",
-        epc_id: editRisk.epc_id || "",
-        epc_eficaz: editRisk.epc_eficaz || "",
+        epi_id: primary.epi_id || "",
+        epi_ca: primary.epi_ca || "",
+        epi_atenuacao: primary.epi_atenuacao || "",
+        epi_eficaz: primary.epi_eficaz || "",
+        epc_id: primary.epc_id || "",
+        epc_eficaz: primary.epc_eficaz || "",
       });
-      setTempCalorRows(editRisk.resultados_calor || []);
-      setTempVibracaoRows(editRisk.resultados_vibracao || []);
-      setTempFuncaoRows(editRisk.resultados_componentes || []);
+      setTempCalorRows(group.flatMap((r) => r.resultados_calor || []));
+      setTempVibracaoRows(group.flatMap((r) => r.resultados_vibracao || []));
+      setTempFuncaoRows(group.flatMap((r) => r.resultados_componentes || []));
     } else {
+      editingSiblingIdsRef.current = [];
       setEditingRiskId(null);
       // PERSISTÊNCIA: pré-preencher Funções do GES com o valor já salvo no setor
       const setorIdAtual = setor?.id;
@@ -1833,9 +1856,10 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
         toast.error("Preencha colaborador e função em todos os registros");
         return;
       }
-      finalItems = finalCalor.map((r, index) => ({
+      finalCalor = finalCalor.map((r) => ({ ...r, id: r.id || crypto.randomUUID() }));
+      finalItems = finalCalor.map((r) => ({
         // Mantém o id do resultado para não regenerar UUIDs a cada save.
-        id: r.id || (editingRiskId && index === 0 ? editingRiskId : crypto.randomUUID()),
+        id: r.id,
         colaborador: r.colaborador,
         funcao_id: r.funcao_id,
         funcao_nome: r.funcao_nome,
@@ -1851,8 +1875,9 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
         toast.error("Preencha colaborador e função em todos os registros");
         return;
       }
-      finalItems = finalVibracao.map((r, index) => ({
-        id: r.id || (editingRiskId && index === 0 ? editingRiskId : crypto.randomUUID()),
+      finalVibracao = finalVibracao.map((r) => ({ ...r, id: r.id || crypto.randomUUID() }));
+      finalItems = finalVibracao.map((r) => ({
+        id: r.id,
         colaborador: r.colaborador,
         funcao_id: r.funcao_id,
         funcao_nome: r.funcao_nome,
@@ -1867,8 +1892,9 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
         toast.error("Preencha colaborador, função e ao menos um componente em cada linha");
         return;
       }
-      finalItems = finalComponentes.map((r, index) => ({
-        id: r.id || (editingRiskId && index === 0 ? editingRiskId : crypto.randomUUID()),
+      finalComponentes = finalComponentes.map((r) => ({ ...r, id: r.id || crypto.randomUUID() }));
+      finalItems = finalComponentes.map((r) => ({
+        id: r.id,
         colaborador: r.colaborador,
         funcao_id: r.funcao_id,
         funcao_nome: r.funcao_nome,
@@ -1896,8 +1922,10 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
           toast.error("Preencha todos os campos obrigatórios nos resultados");
           return;
         }
-        finalItems = finalResultados.map((r, index) => ({
-          id: r.id || (editingRiskId && index === 0 ? editingRiskId : crypto.randomUUID()),
+        // Mesmo colaborador, data e valor iguais: cada linha recebe id próprio e permanece independente.
+        finalResultados = finalResultados.map((r) => ({ ...r, id: r.id || crypto.randomUUID() }));
+        finalItems = finalResultados.map((r) => ({
+          id: r.id,
           colaborador: r.colaborador,
           funcao_id: r.funcao_id,
           funcao_nome: r.funcao_nome
@@ -1924,8 +1952,8 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
       return;
     }
 
-    // Duplicidade de colaborador + função é PERMITIDA (inclusive dentro do
-    // mesmo risco) — cada registro permanece independente.
+    // Duplicidade de colaborador + função + data + resultado é PERMITIDA
+    // (inclusive dentro do mesmo risco) — cada registro permanece independente.
 
     const riskBase = {
       setor_id: currentRiskSetor.id,
@@ -1972,9 +2000,15 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
 
     // Cada pessoa/medição é uma avaliação independente. Nunca manter várias
     // linhas do banco escondidas dentro de um único objeto da interface.
+    // Cada medição (ruído/vibração/calor/componentes) vira uma avaliação.
+    // Associar filhos pelo id da linha — NÃO por colaborador+função, senão os N
+    // resultados se replicam em N avaliações com o mesmo UUID e o save falha
+    // (ON CONFLICT) a partir de ~5+ linhas.
+    const splitFromMeasurements = Boolean(isFisico || isVib || isCalor || isComponentes);
     const newRisks: RiscoEntry[] = finalItems.map((item) => {
       const owns = (row: any) => {
-        if (row?.id === item.id) return true;
+        if (row?.id && item.id && row.id === item.id) return true;
+        if (splitFromMeasurements) return false;
         return buildPessoaFuncaoKey(row) === buildPessoaFuncaoKey(item);
       };
       return {
@@ -1995,15 +2029,38 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
       const novoGes = (riskForm.funcoes_ges || "").trim();
       let nextRiscos: RiscoEntry[] = [];
       if (editingRiskId) {
-        nextRiscos = riscos.flatMap((r) => {
-          if (r.id === editingRiskId) return newRisks;
-          // Propaga funcoes_ges atualizado para todos os riscos do mesmo setor
-          if (novoGes && r.setor_id === currentRiskSetor.id) {
-            return [{ ...r, funcoes_ges: novoGes }];
-          }
-          return [r];
+        const editingGroupKey = buildRiskGroupKey({
+          setor_id: currentRiskSetor.id,
+          agente_id: riskForm.agente_id,
+          tipo_avaliacao: riskForm.tipo_avaliacao,
+          tipo_agente: riskForm.tipo_agente,
+          tecnica_id: riskForm.tecnica_id,
+          tipo_exposicao: riskForm.tipo_exposicao,
+          descricao_tecnica: riskForm.descricao_tecnica,
         });
+        const siblingIds = new Set(
+          (editingSiblingIdsRef.current.length > 0
+            ? editingSiblingIdsRef.current
+            : [editingRiskId]
+          ).filter(Boolean),
+        );
+        // Remove todas as avaliações irmãs do cartão e reinsere as linhas atuais
+        // (aceita N resultados com o mesmo colaborador/data/valor).
+        const kept = riscos.filter((r) => {
+          if (siblingIds.has(r.id)) return false;
+          if (buildRiskGroupKey(r) === editingGroupKey) return false;
+          return true;
+        }).map((r) => (
+          novoGes && r.setor_id === currentRiskSetor.id ? { ...r, funcoes_ges: novoGes } : r
+        ));
+        const removedIds = riscos
+          .filter((r) => siblingIds.has(r.id) || buildRiskGroupKey(r) === editingGroupKey)
+          .map((r) => r.id)
+          .filter((id) => id && !newRisks.some((nr) => nr.id === id));
+        removedIds.forEach((id) => explicitDeletedEvaluationIdsRef.current.add(id));
+        nextRiscos = [...kept, ...newRisks];
         setRiscos(nextRiscos);
+        editingSiblingIdsRef.current = newRisks.map((r) => r.id).filter(Boolean);
       } else {
         const propagated = novoGes
           ? riscos.map(r => r.setor_id === currentRiskSetor.id ? { ...r, funcoes_ges: novoGes } : r)
@@ -2037,6 +2094,8 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
       }
       if (ack === "confirmed") toast.success("Risco finalizado com sucesso!");
       else toast.info("Avaliação protegida neste dispositivo. A confirmação no banco continua automaticamente.");
+      editingSiblingIdsRef.current = [];
+      setEditingRiskId(null);
       setRiskDialogOpen(false);
       setResultsModalOpen(false);
       setComponentesModalOpen(false);
@@ -3482,22 +3541,22 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
       const parsed = Number(String(value).replace(",", "."));
       return Number.isFinite(parsed) ? parsed : null;
     };
-    /** Evita INSERT...ON CONFLICT com o mesmo id duas vezes na mesma avaliação. */
+    /** IDs únicos em todo o payload (não só dentro de um array) — evita ON CONFLICT entre avaliações. */
+    const seenIds = new Set<string>();
     const ensureUniqueRowIds = <T extends { id?: string }>(rows: T[]): T[] => {
-      const seen = new Set<string>();
       return rows.map((row) => {
         let id = String(row.id || "").trim();
-        if (!id || seen.has(id)) id = crypto.randomUUID();
-        seen.add(id);
+        if (!id || seenIds.has(id)) id = crypto.randomUUID();
+        seenIds.add(id);
         return { ...row, id };
       });
     };
-    const belongsToItem = (row: any, item: any, first: boolean) => {
-      if (row?.id && row.id === item.id) return true;
-      const rowPerson = buildPessoaFuncaoKey(row);
-      const itemPerson = buildPessoaFuncaoKey(item);
-      if (rowPerson !== "|" && rowPerson === itemPerson) return true;
-      return first && rowPerson === "|";
+    const belongsToItem = (row: any, item: any, itemsLen: number) => {
+      // Nunca associar por nome de colaborador: vários resultados iguais (mesmo
+      // nome/data/valor) precisam permanecer linhas independentes.
+      if (row?.id && item?.id && String(row.id) === String(item.id)) return true;
+      if (itemsLen <= 1) return true;
+      return false;
     };
     const flattenComponentes = (rows: any[]) => rows.flatMap((row: any) => {
       const components = Array.isArray(row.componentes) && row.componentes.length
@@ -3528,8 +3587,10 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
       }));
     });
 
-    return riscosSource.flatMap((risk) => (risk.items || []).map((item, index) => {
-      const filter = (rows?: any[]) => (rows || []).filter((row) => belongsToItem(row, item, index === 0));
+    return riscosSource.flatMap((risk) => {
+      const items = risk.items || [];
+      return items.map((item, index) => {
+      const filter = (rows?: any[]) => (rows || []).filter((row) => belongsToItem(row, item, items.length));
       return sanitizeLtcatEvaluationForSave({
         id: item.id,
         ficha_tecnica_resultado_id: risk.ficha_tecnica_resultado_id || "",
@@ -3603,7 +3664,8 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
           epc_id: risk.epc_id || "", epc_eficaz: risk.epc_eficaz || "",
         } : {},
       }, contratoIdFonte);
-    })) as LtcatSerializedEvaluation[];
+    });
+    }) as LtcatSerializedEvaluation[];
   }
 
   const sendPendingOperation = async (operation: LtcatPendingOperation) => {
@@ -4675,14 +4737,16 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
                                       entry.id === item.id || entry.items.some((entryItem) => entryItem.id === item.id)
                                     ) || firstEntry;
                                     const findRes = () => {
+                                      // Só por id da linha — mesmo colaborador em várias medições não compartilham resultado.
                                       for (const e of entriesForAgent) {
-                                        const rc = e.resultados_calor?.find(r => r.id === item.id || (r.funcao_id === item.funcao_id && r.colaborador === item.colaborador));
+                                        if (e.id !== item.id && !e.items.some((entryItem) => entryItem.id === item.id)) continue;
+                                        const rc = e.resultados_calor?.find((r) => r.id === item.id) || (e.resultados_calor?.length === 1 ? e.resultados_calor[0] : undefined);
                                         if (rc) return { type: 'calor', data: rc, entry: e };
-                                        const rv = e.resultados_vibracao?.find(r => r.id === item.id || (r.funcao_id === item.funcao_id && r.colaborador === item.colaborador));
+                                        const rv = e.resultados_vibracao?.find((r) => r.id === item.id) || (e.resultados_vibracao?.length === 1 ? e.resultados_vibracao[0] : undefined);
                                         if (rv) return { type: 'vibracao', data: rv, entry: e };
-                                        const rcp = e.resultados_componentes?.find(r => r.id === item.id || (r.funcao_id === item.funcao_id && r.colaborador === item.colaborador));
+                                        const rcp = e.resultados_componentes?.find((r) => r.id === item.id) || (e.resultados_componentes?.length === 1 ? e.resultados_componentes[0] : undefined);
                                         if (rcp) return { type: 'componentes', data: rcp, entry: e };
-                                        const rd = e.resultados_detalhados?.find(r => r.id === item.id || (r.funcao_id === item.funcao_id && r.colaborador === item.colaborador));
+                                        const rd = e.resultados_detalhados?.find((r) => r.id === item.id) || (e.resultados_detalhados?.length === 1 ? e.resultados_detalhados[0] : undefined);
                                         if (rd) return { type: 'detalhado', data: rd, entry: e };
                                       }
                                       return null;

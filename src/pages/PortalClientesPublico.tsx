@@ -151,7 +151,10 @@ export default function PortalClientesPublico() {
             <ul className="space-y-3">
               {portal.contratos.map((c) => {
                 const abertoAgora = aberto === c.id;
-                const titulo = c.numero_contrato || "(sem número)";
+                const numero = c.numero_contrato || "(sem número)";
+                const titulo = c.nome_contratante
+                  ? `${numero} — ${c.nome_contratante}`
+                  : `Contrato ${numero}`;
                 return (
                   <li
                     key={c.id}
@@ -163,10 +166,10 @@ export default function PortalClientesPublico() {
                       onClick={() => setAberto(abertoAgora ? null : c.id)}
                     >
                       <div className="min-w-0">
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-sky-300/80">
+                          Contrato
+                        </p>
                         <p className="font-heading text-base font-semibold text-white">{titulo}</p>
-                        {c.nome_contratante && (
-                          <p className="truncate text-xs text-slate-300">{c.nome_contratante}</p>
-                        )}
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
                         <span className="rounded-full bg-sky-500/20 px-2.5 py-1 text-[11px] font-medium text-sky-100">

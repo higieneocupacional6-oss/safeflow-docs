@@ -21,6 +21,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { useSetoresFuncoesSync } from "@/hooks/useSetoresFuncoesSync";
+import { useDraftAutosave, type DraftSaveStatus } from "@/hooks/useDraftAutosave";
+import { useSaveGate } from "@/hooks/useSaveGate";
 
 import { sortByGes } from "@/lib/sortGes";
 import {
@@ -124,7 +126,7 @@ export default function PgrWizard() {
 
   const [docId, setDocId] = useState<string | null>(documentoId || null);
   const docIdRef = useRef<string | null>(documentoId || null);
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [saveState, setSaveState] = useState<DraftSaveStatus>("idle");
 
   const [step, setStep] = useState(0);
   const [empresaId, setEmpresaId] = useState("");
@@ -372,18 +374,81 @@ export default function PgrWizard() {
   // criem dois documentos ou sobrescrevam dados um do outro.
   const persistQueueRef = useRef<Promise<string | null>>(Promise.resolve(null));
 
-  const persistInner = async (overrides?: Partial<{ step: number; snapshot: PgrSnapshot }>): Promise<string | null> => {
+  type PgrLocalSnap = {
+    snapshot: PgrSnapshot;
+    step: number;
+    empresaId: string;
+    contratoId: string;
+    empresaNome: string;
+    responsavelTecnico: string;
+    crea: string;
+    cargo: string;
+    dataElaboracao: string;
+    vigenciaInicio: string;
+    vigenciaFim: string;
+    revisoes: Revisao[];
+    docId: string | null;
+  };
+
+  const capturePgrSnap = (): PgrLocalSnap => ({
+    snapshot,
+    step,
+    empresaId,
+    contratoId,
+    empresaNome,
+    responsavelTecnico,
+    crea,
+    cargo,
+    dataElaboracao,
+    vigenciaInicio,
+    vigenciaFim,
+    revisoes,
+    docId: docId || docIdRef.current,
+  });
+
+  const payloadFromSnap = (s: PgrLocalSnap, overrides?: Partial<{ step: number; snapshot: PgrSnapshot }>) => {
+    const baseSnap = overrides?.snapshot ?? s.snapshot;
+    const snapWithIdent: any = {
+      ...baseSnap,
+      identificacao: {
+        ...((baseSnap as any).identificacao || {}),
+        vigencia_inicio: s.vigenciaInicio || "",
+        vigencia_fim: s.vigenciaFim || "",
+        responsavel: s.responsavelTecnico || "",
+      },
+    };
+    return {
+      tipo: "PGR",
+      empresa_id: s.empresaId || null,
+      contrato_id: contratoIdPersistivel(s.contratoId),
+      empresa_nome: s.empresaNome || "",
+      responsavel_tecnico: s.responsavelTecnico || null,
+      crea: s.crea || null,
+      cargo: s.cargo || null,
+      data_elaboracao: s.dataElaboracao || null,
+      revisoes: s.revisoes as any,
+      current_step: overrides?.step ?? s.step,
+      draft_snapshot: snapWithIdent,
+      status: "rascunho",
+    };
+  };
+
+  const persistInner = async (
+    overrides?: Partial<{ step: number; snapshot: PgrSnapshot }>,
+    forcedSnap?: PgrLocalSnap,
+  ): Promise<string | null> => {
     setSaving(true);
     setSaveState("saving");
     try {
-      const currentId = docId || docIdRef.current;
+      const body = forcedSnap ? payloadFromSnap(forcedSnap, overrides) : buildPayload(overrides);
+      const currentId = forcedSnap?.docId || docId || docIdRef.current;
       if (currentId) {
-        const { error } = await supabase.from("documentos").update(buildPayload(overrides)).eq("id", currentId);
+        const { error } = await supabase.from("documentos").update(body).eq("id", currentId);
         if (error) throw error;
         setSaveState("saved");
         return currentId;
       }
-      const { data, error } = await supabase.from("documentos").insert(buildPayload(overrides)).select("id").single();
+      const { data, error } = await supabase.from("documentos").insert(body).select("id").single();
       if (error) throw error;
       docIdRef.current = data.id;
       setDocId(data.id);
@@ -392,23 +457,69 @@ export default function PgrWizard() {
     } catch (e: any) {
       console.error("[PGR persist]", e);
       setSaveState("error");
-      toast.error("Não foi possível salvar as alterações. Seus dados foram mantidos nesta tela. Tente novamente." + (e?.message ? ` (${e.message})` : ""));
-      return null;
+      if (!forcedSnap) {
+        toast.error("Não foi possível salvar as alterações. Seus dados foram mantidos nesta tela. Tente novamente." + (e?.message ? ` (${e.message})` : ""));
+      }
+      throw e;
     } finally {
       setSaving(false);
     }
   };
 
   const persist = (overrides?: Partial<{ step: number; snapshot: PgrSnapshot }>): Promise<string | null> => {
-    const next = persistQueueRef.current.catch(() => null).then(() => persistInner(overrides));
+    const next = persistQueueRef.current.catch(() => null).then(() => persistInner(overrides).catch(() => null));
     persistQueueRef.current = next.catch(() => null);
     return next;
   };
+
+  // Rascunho automático + fila offline (IndexedDB).
+  const { flush } = useDraftAutosave({
+    enabled: !loading && !!empresaId,
+    deps: [snapshot, responsavelTecnico, crea, cargo, dataElaboracao, vigenciaInicio, vigenciaFim, revisoes, step, empresaId, contratoId],
+    offline: {
+      scopeKey: `pgr:${docId || docIdRef.current || `tmp-${empresaId}-${contratoId || "x"}`}`,
+      getSnapshot: capturePgrSnap,
+      send: async (snap) => {
+        const id = await persistQueueRef.current.catch(() => null).then(() => persistInner(undefined, snap));
+        persistQueueRef.current = Promise.resolve(id);
+        if (!id) throw new Error("Falha ao sincronizar PGR");
+      },
+      onRestorePending: (snap) => {
+        setEmpresaId(snap.empresaId || "");
+        setContratoId(snap.contratoId || "");
+        setEmpresaNome(snap.empresaNome || "");
+        setResponsavelTecnico(snap.responsavelTecnico || "");
+        setCrea(snap.crea || "");
+        setCargo(snap.cargo || "");
+        setDataElaboracao(snap.dataElaboracao || "");
+        setVigenciaInicio(snap.vigenciaInicio || "");
+        setVigenciaFim(snap.vigenciaFim || "");
+        setRevisoes(Array.isArray(snap.revisoes) ? snap.revisoes : []);
+        setSnapshot(snap.snapshot || { setores: {} });
+        setStep(typeof snap.step === "number" ? snap.step : 0);
+        if (snap.docId) {
+          docIdRef.current = snap.docId;
+          setDocId(snap.docId);
+        }
+      },
+    },
+    onStatus: setSaveState,
+  });
+
+  const { guardExit } = useSaveGate({
+    enabled: !loading && !!empresaId,
+    status: saveState,
+    flush,
+  });
 
   /** Indicador do estado REAL de gravação no banco. */
   const SaveIndicator = () => (
     saveState === "saving" ? (
       <span className="text-xs text-muted-foreground flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> Salvando...</span>
+    ) : saveState === "offline" ? (
+      <span className="text-xs text-amber-700">Offline — rascunho local</span>
+    ) : saveState === "pending" ? (
+      <span className="text-xs text-amber-700">Pendente de sync</span>
     ) : saveState === "error" ? (
       <span className="text-xs text-destructive">Erro ao salvar</span>
     ) : saveState === "saved" ? (
@@ -695,7 +806,7 @@ export default function PgrWizard() {
     return (
       <div className="max-w-4xl mx-auto pb-12">
         <div className="flex items-center gap-3 mb-6">
-          <Button variant="ghost" size="icon" onClick={() => navigate("/documentos")}><ArrowLeft className="w-5 h-5" /></Button>
+          <Button variant="ghost" size="icon" onClick={() => void guardExit(() => navigate("/documentos"))}><ArrowLeft className="w-5 h-5" /></Button>
           <div>
             <h1 className="text-2xl font-heading font-bold">PGR — Identificação</h1>
             <p className="text-sm text-muted-foreground">Programa de Gerenciamento de Riscos</p>
@@ -1209,7 +1320,7 @@ export default function PgrWizard() {
         {(setores as any[]).length === 0 ? (
           <Card className="p-12 text-center">
             <p className="text-muted-foreground">Nenhum setor cadastrado para esta empresa.</p>
-            <Button variant="outline" className="mt-4" onClick={() => navigate("/setores-funcoes")}>Ir para Setores e Funções</Button>
+            <Button variant="outline" className="mt-4" onClick={() => void guardExit(() => navigate("/setores-funcoes"))}>Ir para Setores e Funções</Button>
           </Card>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

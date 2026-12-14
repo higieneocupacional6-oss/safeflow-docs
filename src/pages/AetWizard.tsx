@@ -22,6 +22,8 @@ import { carregarConhecimentoIa } from "@/lib/iaConhecimento";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { useSetoresFuncoesSync } from "@/hooks/useSetoresFuncoesSync";
+import { useDraftAutosave, type DraftSaveStatus } from "@/hooks/useDraftAutosave";
+import { useSaveGate } from "@/hooks/useSaveGate";
 
 import Docxtemplater from "docxtemplater";
 import PizZip from "pizzip";
@@ -506,7 +508,9 @@ export default function AetWizard() {
   const [aetId, setAetId] = useState<string | null>(null);
   const [docId, setDocId] = useState<string | null>(documentoId || null);
   const [saving, setSaving] = useState(false);
+  const [saveState, setSaveState] = useState<DraftSaveStatus>("idle");
   const [loading, setLoading] = useState(!!documentoId);
+  const persistQueueRef = useRef<Promise<string | null>>(Promise.resolve(null));
 
   // Empresas
   const { data: empresas = [] } = useQuery({
@@ -753,23 +757,6 @@ export default function AetWizard() {
   const empresaNome = empresaSelecionada?.razao_social || "";
   const allSetoresSalvos = setoresAet.length > 0 && setoresAet.every((s) => s._salvo);
 
-  // Autosave silencioso a cada 3 minutos
-  useEffect(() => {
-    if (!empresaId) return;
-    const interval = setInterval(() => {
-      persist("rascunho", true);
-    }, 3 * 60 * 1000);
-    return () => clearInterval(interval);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [empresaId, contratoId, responsavelTecnico, crea, cargo, dataElaboracao, alteracoes, revisoes, setoresAet, aetId, docId]);
-
-  // Autosave ao trocar de tela (editor de setor / gerar)
-  useEffect(() => {
-    if (!empresaId || !aetId) return;
-    persist("rascunho", true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editingSetorIdx, showGerar]);
-
   const handleConfirmSetores = () => {
     const novos = setoresEmpresa
       .filter((s: any) => selectedIds.has(s.id))
@@ -809,23 +796,37 @@ export default function AetWizard() {
   const setoresAetRef = useRef(setoresAet);
   setoresAetRef.current = setoresAet;
 
+  const aetDraftRef = useRef({
+    empresaId: "", contratoId: "", responsavelTecnico: "", crea: "", cargo: "",
+    dataElaboracao: "", alteracoes: "", revisoes: [] as any[], aetId: null as string | null, docId: null as string | null,
+  });
+  aetDraftRef.current = {
+    empresaId, contratoId, responsavelTecnico, crea, cargo,
+    dataElaboracao, alteracoes, revisoes, aetId, docId,
+  };
+
   // Persistência
-  const persist = async (
+  const persistInner = async (
     status: "rascunho" | "concluido",
     silent = false,
     setoresOverride?: SetorAet[],
   ): Promise<string | null> => {
-    if (!empresaId) {
-      toast.error("Selecione a empresa");
+    const d = aetDraftRef.current;
+    const empresaIdNow = d.empresaId || empresaId;
+    if (!empresaIdNow) {
+      if (!silent) toast.error("Selecione a empresa");
       return null;
     }
     const setoresPayload = setoresOverride ?? setoresAetRef.current;
-    if (!contratoId && status === "concluido") {
+    const contratoNow = d.contratoId || contratoId;
+    const responsavelNow = d.responsavelTecnico || responsavelTecnico;
+    const dataElabNow = d.dataElaboracao || dataElaboracao;
+    if (!contratoNow && status === "concluido") {
       toast.error("Selecione o contrato");
       return null;
     }
     if (status === "concluido") {
-      if (!responsavelTecnico.trim() || !dataElaboracao) {
+      if (!responsavelNow.trim() || !dataElabNow) {
         toast.error("Preencha responsável técnico e data de elaboração");
         return null;
       }
@@ -835,15 +836,17 @@ export default function AetWizard() {
       }
     }
     setSaving(true);
+    setSaveState("saving");
     try {
-      let docIdLocal = docId;
+      let docIdLocal = d.docId || docId;
+      const empNome = empresas.find((e: any) => e.id === empresaIdNow)?.razao_social || empresaNome;
       if (!docIdLocal) {
         const { data: doc, error: docErr } = await supabase
           .from("documentos")
           .insert({
             tipo: "AET",
-            empresa_id: empresaId,
-            empresa_nome: empresaNome,
+            empresa_id: empresaIdNow,
+            empresa_nome: empNome,
             status,
           })
           .select()
@@ -851,46 +854,123 @@ export default function AetWizard() {
         if (docErr) throw docErr;
         docIdLocal = doc.id;
         setDocId(docIdLocal);
+        aetDraftRef.current.docId = docIdLocal;
       } else {
         const { error: docUpErr } = await supabase
           .from("documentos")
-          .update({ empresa_id: empresaId, empresa_nome: empresaNome, status })
+          .update({ empresa_id: empresaIdNow, empresa_nome: empNome, status })
           .eq("id", docIdLocal);
         if (docUpErr) throw docUpErr;
       }
 
       const payload = {
         documento_id: docIdLocal,
-        empresa_id: empresaId,
-        contrato_id: contratoId || null,
-        responsavel_tecnico: responsavelTecnico,
-        crea,
-        cargo,
-        data_elaboracao: dataElaboracao || null,
-        alteracoes_documento: alteracoes,
-        revisoes: revisoes as any,
+        empresa_id: empresaIdNow,
+        contrato_id: contratoNow || null,
+        responsavel_tecnico: responsavelNow,
+        crea: d.crea || crea,
+        cargo: d.cargo || cargo,
+        data_elaboracao: dataElabNow || null,
+        alteracoes_documento: d.alteracoes || alteracoes,
+        revisoes: (d.revisoes?.length ? d.revisoes : revisoes) as any,
         setores: setoresPayload as any,
         status,
       };
 
-      if (aetId) {
-        const { error } = await supabase.from("aet_documentos").update(payload).eq("id", aetId);
+      const aetIdNow = d.aetId || aetId;
+      if (aetIdNow) {
+        const { error } = await supabase.from("aet_documentos").update(payload).eq("id", aetIdNow);
         if (error) throw error;
       } else {
         const { data, error } = await supabase.from("aet_documentos").insert(payload).select().single();
         if (error) throw error;
         setAetId(data.id);
+        aetDraftRef.current.aetId = data.id;
       }
 
+      setSaveState("saved");
       if (!silent) toast.success(status === "concluido" ? "AET finalizada!" : "Rascunho salvo");
       return docIdLocal;
     } catch (e: any) {
-      toast.error("Erro ao salvar: " + e.message);
+      setSaveState("error");
+      if (!silent) toast.error("Erro ao salvar: " + e.message);
       return null;
     } finally {
       setSaving(false);
     }
   };
+
+  const persist = (
+    status: "rascunho" | "concluido" = "rascunho",
+    silent = false,
+    setoresOverride?: SetorAet[],
+  ): Promise<string | null> => {
+    const next = persistQueueRef.current.catch(() => null).then(() => persistInner(status, silent, setoresOverride));
+    persistQueueRef.current = next.catch(() => null);
+    return next;
+  };
+
+  const { flush } = useDraftAutosave({
+    enabled: !loading && !!empresaId,
+    deps: [setoresAet, responsavelTecnico, crea, cargo, dataElaboracao, alteracoes, revisoes, contratoId, editingSetorIdx],
+    offline: {
+      scopeKey: `aet:${docId || aetId || `tmp-${empresaId}-${contratoId || "x"}`}`,
+      getSnapshot: () => ({
+        ...aetDraftRef.current,
+        setores: setoresAetRef.current,
+      }),
+      send: async (snap) => {
+        aetDraftRef.current = {
+          empresaId: snap.empresaId || "",
+          contratoId: snap.contratoId || "",
+          responsavelTecnico: snap.responsavelTecnico || "",
+          crea: snap.crea || "",
+          cargo: snap.cargo || "",
+          dataElaboracao: snap.dataElaboracao || "",
+          alteracoes: snap.alteracoes || "",
+          revisoes: Array.isArray(snap.revisoes) ? snap.revisoes : [],
+          aetId: snap.aetId || null,
+          docId: snap.docId || null,
+        };
+        setoresAetRef.current = snap.setores || [];
+        const id = await persist("rascunho", true, snap.setores);
+        if (!id) throw new Error("Falha ao sincronizar AET");
+      },
+      onRestorePending: (snap) => {
+        aetDraftRef.current = {
+          empresaId: snap.empresaId || "",
+          contratoId: snap.contratoId || "",
+          responsavelTecnico: snap.responsavelTecnico || "",
+          crea: snap.crea || "",
+          cargo: snap.cargo || "",
+          dataElaboracao: snap.dataElaboracao || "",
+          alteracoes: snap.alteracoes || "",
+          revisoes: Array.isArray(snap.revisoes) ? snap.revisoes : [],
+          aetId: snap.aetId || null,
+          docId: snap.docId || null,
+        };
+        setoresAetRef.current = Array.isArray(snap.setores) ? snap.setores : [];
+        setEmpresaId(snap.empresaId || "");
+        setContratoId(snap.contratoId || "");
+        setResponsavelTecnico(snap.responsavelTecnico || "");
+        setCrea(snap.crea || "");
+        setCargo(snap.cargo || "");
+        setDataElaboracao(snap.dataElaboracao || "");
+        setAlteracoes(snap.alteracoes || "");
+        setRevisoes(Array.isArray(snap.revisoes) ? snap.revisoes : []);
+        setSetoresAet(Array.isArray(snap.setores) ? snap.setores : []);
+        if (snap.docId) setDocId(snap.docId);
+        if (snap.aetId) setAetId(snap.aetId);
+      },
+    },
+    onStatus: setSaveState,
+  });
+
+  const { guardExit } = useSaveGate({
+    enabled: !loading && !!empresaId,
+    status: saveState,
+    flush,
+  });
 
   // Salvar setor (marca como concluído visualmente)
   const handleSalvarSetor = async () => {
@@ -1392,7 +1472,7 @@ export default function AetWizard() {
     return (
       <div className="max-w-5xl mx-auto pb-20">
         <div className="flex items-center gap-3 mb-6">
-          <Button variant="ghost" size="icon" onClick={() => setEditingSetorIdx(null)}>
+          <Button variant="ghost" size="icon" onClick={() => void guardExit(() => setEditingSetorIdx(null))}>
             <ArrowLeft className="w-5 h-5" />
           </Button>
           <div className="flex-1">
@@ -2083,8 +2163,8 @@ export default function AetWizard() {
         </Card>
 
         <div className="flex justify-end gap-2 sticky bottom-4 bg-background/80 backdrop-blur p-3 rounded-xl border border-border">
-          <Button variant="outline" onClick={() => setEditingSetorIdx(null)}>
-            Voltar sem salvar
+          <Button variant="outline" onClick={() => void guardExit(() => setEditingSetorIdx(null))}>
+            Voltar
           </Button>
           <Button onClick={handleSalvarSetor} disabled={saving} className="bg-accent text-accent-foreground hover:bg-accent/90">
             {saving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
@@ -2715,7 +2795,7 @@ export default function AetWizard() {
   return (
     <div className="max-w-5xl mx-auto pb-20">
       <div className="flex items-center gap-3 mb-6">
-        <Button variant="ghost" size="icon" onClick={() => navigate("/documentos")}>
+        <Button variant="ghost" size="icon" onClick={() => void guardExit(() => navigate("/documentos"))}>
           <ArrowLeft className="w-5 h-5" />
         </Button>
         <div>
@@ -2906,6 +2986,9 @@ export default function AetWizard() {
       </Card>
 
       <div className="flex justify-end gap-2 sticky bottom-4 bg-background/80 backdrop-blur p-3 rounded-xl border border-border">
+        <span className="mr-auto text-xs text-muted-foreground self-center">
+          {saveState === "saving" ? "Salvando..." : saveState === "offline" ? "Offline — rascunho local" : saveState === "pending" ? "Pendente de sync" : saveState === "saved" ? "Rascunho salvo" : saveState === "error" ? "Erro ao salvar" : ""}
+        </span>
         <Button variant="outline" onClick={() => persist("rascunho")} disabled={saving}>
           {saving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
           Salvar rascunho
