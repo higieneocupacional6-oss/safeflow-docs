@@ -2048,10 +2048,10 @@ export default function PgrWizard() {
           ...buildPayload({ step: 5 }),
           template_id: selectedTemplate || null,
           file_path: filePath || null,
-          status: generatedBlob ? "concluido" : "rascunho",
+          status: generatedBlob ? "emitido" : "rascunho",
         }).eq("id", docId);
         if (error) throw error;
-        toast.success("Documento salvo");
+        toast.success(generatedBlob ? "Documento emitido" : "Documento salvo");
       } catch (e: any) {
         toast.error("Erro ao salvar: " + (e.message || ""));
       } finally {
@@ -2059,9 +2059,30 @@ export default function PgrWizard() {
       }
     };
 
-    const handleBaixar = () => {
-      if (!generatedBlob) return;
-      saveAs(generatedBlob, generatedFileName);
+    const handleBaixar = async () => {
+      if (!generatedBlob || !docId) return;
+      setGenerating(true);
+      try {
+        const storagePath = savedFilePath || `documentos/${Date.now()}_${generatedFileName}`;
+        if (!savedFilePath) {
+          const { error: upErr } = await supabase.storage.from("templates").upload(storagePath, generatedBlob);
+          if (upErr) throw upErr;
+          setSavedFilePath(storagePath);
+        }
+        const { error } = await supabase.from("documentos").update({
+          ...buildPayload({ step: 5 }),
+          template_id: selectedTemplate || null,
+          file_path: storagePath,
+          status: "emitido",
+        }).eq("id", docId);
+        if (error) throw error;
+        saveAs(generatedBlob, generatedFileName);
+        toast.success("Documento emitido");
+      } catch (e: any) {
+        toast.error("Erro ao emitir: " + (e.message || ""));
+      } finally {
+        setGenerating(false);
+      }
     };
 
     return (
@@ -2099,8 +2120,8 @@ export default function PgrWizard() {
               {validating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Link2 className="w-4 h-4" />}
               Vincular
             </Button>
-            <Button onClick={handleBaixar} disabled={!validated || !generatedBlob} className="bg-accent text-accent-foreground hover:bg-accent/90">
-              <FileDown className="w-4 h-4" /> Baixar Documento
+            <Button onClick={() => void handleBaixar()} disabled={!validated || !generatedBlob || generating} className="bg-accent text-accent-foreground hover:bg-accent/90">
+              {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />} Baixar Documento
             </Button>
           </div>
 

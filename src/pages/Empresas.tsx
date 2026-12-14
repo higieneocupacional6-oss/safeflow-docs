@@ -16,6 +16,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
 import { useRealtimeSync } from "@/hooks/useRealtimeSync";
+import { catalogErrorMessage, deleteCatalog } from "@/lib/cadastroPersist";
 
 export default function Empresas() {
   const navigate = useNavigate();
@@ -23,6 +24,7 @@ export default function Empresas() {
   const [editEmpresa, setEditEmpresa] = useState<any>(null);
   const [search, setSearch] = useState("");
   const [deleteConfirm, setDeleteConfirm] = useState<any>(null);
+  const [deleting, setDeleting] = useState(false);
   const queryClient = useQueryClient();
 
   useRealtimeSync([{ table: "empresas", queryKey: ["empresas"] }], "empresas-list-sync");
@@ -47,10 +49,17 @@ export default function Empresas() {
 
   const handleDelete = async () => {
     if (!deleteConfirm) return;
-    await supabase.from("empresas").delete().eq("id", deleteConfirm.id);
-    queryClient.invalidateQueries({ queryKey: ["empresas"] });
-    toast.success("Empresa removida");
-    setDeleteConfirm(null);
+    setDeleting(true);
+    try {
+      await deleteCatalog("empresas", deleteConfirm.id);
+      await queryClient.invalidateQueries({ queryKey: ["empresas"] });
+      toast.success("Empresa removida");
+      setDeleteConfirm(null);
+    } catch (error) {
+      toast.error(catalogErrorMessage(error));
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const handleEdit = (empresa: any) => {
@@ -161,8 +170,11 @@ export default function Empresas() {
             Tem certeza que deseja excluir a empresa <strong>{deleteConfirm?.nome_fantasia || deleteConfirm?.razao_social}</strong>? Esta ação não pode ser desfeita.
           </p>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleteConfirm(null)}>Cancelar</Button>
-            <Button variant="destructive" onClick={handleDelete}>Excluir</Button>
+            <Button variant="outline" onClick={() => setDeleteConfirm(null)} disabled={deleting}>Cancelar</Button>
+            <Button variant="destructive" onClick={() => void handleDelete()} disabled={deleting}>
+              {deleting ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
+              Excluir
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

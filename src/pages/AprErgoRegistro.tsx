@@ -180,7 +180,7 @@ export default function AprErgoRegistro() {
       const fontes = await carregarExposicoes({ empresa: data.empresa_id || "", contrato: data.contrato_id || "", setor: String(data.snap.setor_id || ""), funcao: String(data.snap.funcao_id || "") }, data.id);
       const vinculadas = mesclarAprExposicoes(linhasNow, fontes).map((l, i) => ({ ...l, atividade_id: l.atividade_id || crypto.randomUUID(), atividade_numero: l.atividade_numero || (i < 5 ? i + 1 : undefined), codigo_aep: codigoFatorApr(l), setor_id: l.setor_id || String(data.snap.setor_id || ""), funcao_id: l.funcao_id || String(data.snap.funcao_id || "") })).map(recalcularLinhaApr);
       const expected = rowVersionRef.current;
-      const nextStatus = marcarSalvo ? "salvo" : (data.status || "rascunho");
+      const nextStatus = marcarSalvo ? "emitido" : (data.status || "rascunho");
       const { data: saved, error } = await supabase.from("documentos").update({
         status: nextStatus,
         draft_snapshot: { ...data.snap, apr_fontes_aep: fontesNow, tabela: { cabecalho: { ...cabNow, cargo: data.cargos.join("; ") }, linhas: vinculadas } },
@@ -193,7 +193,7 @@ export default function AprErgoRegistro() {
       qc.invalidateQueries({ queryKey: ["apr-ergo-registro", registroId] });
       qc.invalidateQueries({ queryKey: ["apr-ergo-registros"] });
       qc.invalidateQueries({ queryKey: ["apr-ergo-documentos"] });
-      if (!silent) toast.success(marcarSalvo ? "APR-ERGO salva" : "Rascunho salvo");
+      if (!silent) toast.success(marcarSalvo ? "APR-ERGO emitida" : "Rascunho salvo");
       return true;
     } catch {
       setSaveState("error");
@@ -304,7 +304,7 @@ export default function AprErgoRegistro() {
         <Button variant="outline" size="sm" onClick={() => setBaseOpen(true)}><BookOpen className="w-4 h-4 mr-1" />Base</Button>
         <Button variant="outline" size="sm" onClick={() => setIaOpen(true)} disabled={salvando}><Sparkles className="w-4 h-4 mr-1" />Gerar IA</Button>
         <Button size="sm" onClick={salvar} disabled={salvando}>{salvando ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <Save className="w-4 h-4 mr-1" />}Salvar</Button>
-        <Button variant="outline" size="sm" onClick={baixar} disabled={salvando || data?.status === "rascunho"} title={data?.status === "rascunho" ? "Salve a APR-ERGO para baixar" : "Baixar PDF"}><Download className="w-4 h-4 mr-1" />Baixar</Button>
+        <Button variant="outline" size="sm" onClick={baixar} disabled={salvando || data?.status === "rascunho"} title={data?.status === "rascunho" ? "Salve/emita a APR-ERGO para baixar" : "Baixar PDF"}><Download className="w-4 h-4 mr-1" />Baixar</Button>
         <Button variant="outline" size="icon" className="h-9 w-9 text-destructive" title="Excluir esta APR" aria-label="Excluir esta APR" disabled={salvando} onClick={() => setExcluirOpen(true)}><Trash2 className="w-4 h-4" /></Button>
       </div>
     </div>

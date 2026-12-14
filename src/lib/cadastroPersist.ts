@@ -23,6 +23,9 @@ export function catalogErrorMessage(error: unknown): string {
   if (code === "42501" || /row-level security|autenticação obrigatória/i.test(message)) {
     return "Seu perfil não tem permissão para gravar este cadastro.";
   }
+  if (code === "23503" || /foreign key|violates foreign key/i.test(message)) {
+    return "Não foi possível excluir: ainda há vínculos (contratos, documentos ou cadastros) dependentes deste registro.";
+  }
   return conflictMessage(error);
 }
 

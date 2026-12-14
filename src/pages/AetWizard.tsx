@@ -1350,15 +1350,19 @@ export default function AetWizard() {
       const { error: upErr } = await supabase.storage.from("templates").upload(storagePath, output);
 
       if (docId) {
-        await supabase.from("documentos").update({
+        const { error: docErr } = await supabase.from("documentos").update({
           file_path: storagePath,
           template_id: selectedTemplate,
-          status: upErr ? "erro" : "concluido",
+          status: upErr ? "erro" : "emitido",
         }).eq("id", docId);
+        if (upErr) throw upErr;
+        if (docErr) throw docErr;
+      } else if (upErr) {
+        throw upErr;
       }
 
       saveAs(output, fileName);
-      toast.success("📄 Documento gerado com sucesso!");
+      toast.success("📄 Documento emitido com sucesso!");
     } catch (err: any) {
       console.error(err);
       toast.error("Erro ao gerar documento: " + (err.message || ""));

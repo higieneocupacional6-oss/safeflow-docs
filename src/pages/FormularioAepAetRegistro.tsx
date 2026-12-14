@@ -433,7 +433,7 @@ export default function FormularioAepAetRegistro() {
         });
         if (r.ok === false) throw new Error(r.error);
         setOfflineRow(r.row);
-        if (opts?.marcarSalvo) docRef.current = docRef.current ? { ...docRef.current, status: "salvo" } : docRef.current;
+        if (opts?.marcarSalvo) docRef.current = docRef.current ? { ...docRef.current, status: "emitido" } : docRef.current;
         if (opts?.marcarRascunho) docRef.current = docRef.current ? { ...docRef.current, status: "rascunho" } : docRef.current;
       } else {
         const registro = docRef.current;
@@ -453,7 +453,7 @@ export default function FormularioAepAetRegistro() {
           offlineDeviceLabel: offline?.device_label,
         });
         if (r.ok === false) throw new Error(r.error);
-        if (opts?.marcarSalvo) docRef.current = { ...registro, status: "salvo" };
+        if (opts?.marcarSalvo) docRef.current = { ...registro, status: "emitido" };
         else if (opts?.marcarRascunho) docRef.current = { ...registro, status: "rascunho" };
         else docRef.current = { ...registro, status: r.status };
         qc.setQueryData(["aep-aet-registro", registro.id], (prev: any) =>

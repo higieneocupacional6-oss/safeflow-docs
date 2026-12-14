@@ -48,7 +48,11 @@ export function nomeRegistroAprErgo(snapshot: unknown, funcoes: AprErgoSetor["fu
   return nomes.join("; ") || tabela?.cabecalho?.cargo?.trim() || "Função não identificada";
 }
 
-/** Only never-saved records are drafts; saving marks status "salvo". */
+/** Rascunho até emitir; após gerar/salvar definitivo mostra Emitido. */
 export function rotuloStatusAprErgo(status: string) {
-  return status === "rascunho" ? "Rascunho" : "Salvo";
+  const s = (status || "").toLowerCase();
+  if (s === "rascunho") return "Rascunho";
+  if (s === "emitido" || s === "concluido" || s === "salvo") return "Emitido";
+  if (s === "erro") return "Erro";
+  return status || "—";
 }

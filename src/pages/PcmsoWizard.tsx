@@ -1660,14 +1660,15 @@ function GerarDocumentoStep(props: {
       setSavedFilePath(storagePath);
       await onSave({
         silent: true,
-        extra: { template_id: selectedTemplate || null, file_path: storagePath, status: "concluido" },
+        extra: { template_id: selectedTemplate || null, file_path: storagePath, status: "emitido" },
       });
-      // marca documentos como concluido
-      await supabase.from("documentos").update({
-        status: "concluido", file_path: storagePath, template_id: selectedTemplate || null,
+      // Marca o documento listado como emitido e libera o download.
+      const { error: docErr } = await supabase.from("documentos").update({
+        status: "emitido", file_path: storagePath, template_id: selectedTemplate || null,
       }).eq("id", docId);
+      if (docErr) throw docErr;
       saveAs(generatedBlob, generatedFileName);
-      toast.success("Documento gerado e baixado");
+      toast.success("Documento emitido e baixado");
     } catch (e: any) {
       toast.error("Erro ao gerar: " + (e.message || ""));
     } finally {

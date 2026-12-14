@@ -97,7 +97,7 @@ export default function AprErgoPlano() {
       id, tipo: "APR-ERGO-PLANO", empresa_id: empresaId, contrato_id: contratoDb,
       empresa_nome: empresaQuery.data?.razao_social || "",
       nome_documento: `Plano de Ação APR-ERGO — ${isIndependente ? "Empresa independente" : (contratoQuery.data?.numero_contrato || contratoQuery.data?.nome_contratante || "Contrato")}`,
-      status: "salvo",
+      status: "emitido",
       draft_snapshot: { acoes },
     };
     const { error } = await supabase.from("documentos").upsert(registro, { onConflict: "id" });

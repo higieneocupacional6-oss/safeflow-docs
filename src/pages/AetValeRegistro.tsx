@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Download, ImagePlus, Loader2, Save, Sparkles } from "lucide-react";
 import { toast } from "sonner";
@@ -43,6 +43,7 @@ export default function AetValeRegistro() {
   const { registroId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const [params, setParams] = useSearchParams();
   const queryClient = useQueryClient();
   const [dados, setDados] = useState<AetValeDados | null>(null);
   const [salvando, setSalvando] = useState(false);
@@ -77,7 +78,7 @@ export default function AetValeRegistro() {
   const aprQuery = useQuery({ queryKey: ["aet-vale-aprs", registroQuery.data?.empresa_id, registroQuery.data?.contrato_id, snap.setor_id], enabled: !!registroQuery.data?.empresa_id && !!registroQuery.data?.contrato_id && !!snap.setor_id, refetchInterval: 30000, queryFn: async () => {
     const registro = registroQuery.data;
     if (!registro?.empresa_id || !registro.contrato_id) return [];
-    const { data, error } = await supabase.from("documentos").select("id, draft_snapshot").eq("tipo", "APR-ERGO").eq("status", "salvo").eq("empresa_id", registro.empresa_id).eq("contrato_id", registro.contrato_id).contains("draft_snapshot", { setor_id: snap.setor_id });
+    const { data, error } = await supabase.from("documentos").select("id, draft_snapshot").eq("tipo", "APR-ERGO").in("status", ["salvo", "emitido", "concluido"]).eq("empresa_id", registro.empresa_id).eq("contrato_id", registro.contrato_id).contains("draft_snapshot", { setor_id: snap.setor_id });
     if (error) throw error;
     return data || [];
   } });
@@ -126,7 +127,7 @@ export default function AetValeRegistro() {
       patch.draft_snapshot = { ...atual, dados: d };
       patch.nome_documento = `AET (VALE) — ${setor?.nome_setor || "Setor"} — ${d.cargo || funcao?.nome_funcao || "Função"}`;
     }
-    if (marcarSalvo) patch.status = "salvo";
+    if (marcarSalvo) patch.status = "emitido";
     const { data, error } = await supabase.from("documentos").update(patch as never)
       .eq("id", registro.id).eq("tipo", "AET-VALE").eq("empresa_id", registro.empresa_id || "").eq("contrato_id", registro.contrato_id || "")
       .select("id").single();
@@ -146,7 +147,12 @@ export default function AetValeRegistro() {
   };
   useEffect(() => {
     if (!dados || !registroQuery.data) return;
-    if (ultimoSalvo.current === null) { ultimoSalvo.current = dados; fila.current?.initialize(dados, registroQuery.data.status === "salvo"); return; }
+    if (ultimoSalvo.current === null) {
+      ultimoSalvo.current = dados;
+      const st = String(registroQuery.data.status || "").toLowerCase();
+      fila.current?.initialize(dados, st === "salvo" || st === "emitido" || st === "concluido");
+      return;
+    }
     if (dados === ultimoSalvo.current) return;
     pendenteRef.current = dados; setAutoStatus("pendente");
     timerRef.current = setTimeout(() => { timerRef.current = null; void persistir(dados, false); }, 1500);
@@ -194,6 +200,11 @@ export default function AetValeRegistro() {
 
   const baixarPdf = () => {
     if (!dados || !registroQuery.data) return;
+    const st = String(registroQuery.data.status || "").toLowerCase();
+    if (st === "rascunho" || st === "erro") {
+      toast.error("Emita a avaliação antes de baixar.");
+      return;
+    }
     void persistir(dados, false);
     try {
       baixarBlobApr(
@@ -203,6 +214,14 @@ export default function AetValeRegistro() {
       voltarParaLista();
     } catch { toast.error("Não foi possível gerar o PDF. Seus dados foram mantidos."); }
   };
+
+  useEffect(() => {
+    if (params.get("baixar") !== "1" || !dados || !registroQuery.data) return;
+    if (aepQuery.isLoading || aprQuery.isLoading || aepQuery.isError || aprQuery.isError) return;
+    setParams({}, { replace: true });
+    setTimeout(baixarPdf, 0);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params, dados, registroQuery.data, aepQuery.isLoading, aprQuery.isLoading]);
 
   if (registroQuery.isLoading || !dados) {
     if (registroQuery.isError) return <div className="py-8 space-y-4"><p>Não foi possível abrir este registro AET (VALE).</p><Button variant="outline" onClick={() => navigate(rotaAetValeEscopo({ empresaId: retornoState.empresaId, contratoId: retornoState.contratoId, setores: retornoState.setores }))}>Voltar</Button></div>;
@@ -215,7 +234,7 @@ export default function AetValeRegistro() {
       <Button variant="outline" onClick={voltarParaLista}><ArrowLeft className="w-4 h-4 mr-2" />Voltar</Button>
       <Button onClick={() => void salvar()} disabled={salvando}>{salvando ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Save className="w-4 h-4 mr-2" />}Salvar</Button>
       <span className="self-center text-xs text-muted-foreground" aria-live="polite">{autoStatus === "salvo" ? "Tudo salvo" : autoStatus === "salvando" ? "Salvando…" : autoStatus === "pendente" ? "Alterações pendentes" : "Erro ao salvar automaticamente"}</span>
-      <Button variant="outline" size="icon" aria-label="Baixar PDF" title="Baixar PDF" disabled={aepQuery.isLoading || aprQuery.isLoading || aepQuery.isError || aprQuery.isError} onClick={baixarPdf}><Download className="w-4 h-4" /></Button>
+      <Button variant="outline" size="icon" aria-label="Baixar PDF" title={String(registroQuery.data?.status || "").toLowerCase() === "rascunho" ? "Emita a avaliação antes de baixar" : "Baixar PDF"} disabled={String(registroQuery.data?.status || "").toLowerCase() === "rascunho" || aepQuery.isLoading || aprQuery.isLoading || aepQuery.isError || aprQuery.isError} onClick={baixarPdf}><Download className="w-4 h-4" /></Button>
     </div>} />
 
     {etapa === 1 ? <><section className="rounded-lg border border-border bg-card p-4 space-y-4 mb-4">

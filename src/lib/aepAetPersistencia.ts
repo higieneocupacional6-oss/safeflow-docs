@@ -39,7 +39,7 @@ export async function persistirAepAetOnline(args: {
     last_modified_by: args.userId || null,
     nome_documento: `AEP/AET — ${args.dados.identificacao.setor_avaliado || "Setor"} — ${args.dados.identificacao.funcao_avaliada || "Função"}`,
   };
-  if (args.marcarSalvo) patch.status = "salvo";
+  if (args.marcarSalvo) patch.status = "emitido";
   if (args.marcarRascunho) patch.status = "rascunho";
   if (args.offlineClientId) {
     patch.offline_client_id = args.offlineClientId;
@@ -73,7 +73,7 @@ export async function persistirAepAetOfflineLocal(args: {
   if (!current) return { ok: false, error: "Avaliação offline não encontrada" };
 
   let status_doc = current.status_doc;
-  if (args.marcarSalvo) status_doc = "salvo";
+  if (args.marcarSalvo) status_doc = "emitido";
   if (args.marcarRascunho) status_doc = "rascunho";
 
   const next: AepAetOfflineAvaliacao = {

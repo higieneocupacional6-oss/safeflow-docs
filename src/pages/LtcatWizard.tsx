@@ -4333,12 +4333,13 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
       // 🔒 Anti-duplicação: usa o documento corrente (rascunho) e atualiza o file_path
       const ack = await handleSaveDraft(false, {
         file_path: storagePath,
-        status: uploadErr ? "erro" : "concluido",
+        status: uploadErr ? "erro" : "emitido",
       }, true);
       if (ack !== "confirmed") throw new Error("O banco não confirmou a geração do documento.");
+      if (uploadErr) throw uploadErr;
 
       saveAs(output, fileName);
-      toast.success("📄 Documento gerado e salvo com sucesso!");
+      toast.success("📄 Documento emitido com sucesso!");
     } catch (err: any) {
       console.error(err);
       toast.error("Erro ao gerar documento: " + (err.message || "Tente novamente"));

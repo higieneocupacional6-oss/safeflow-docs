@@ -1000,12 +1000,16 @@ export default function AepWizard() {
       const storagePath = `documentos/${Date.now()}_${fileName}`;
       const { error: upErr } = await supabase.storage.from("templates").upload(storagePath, output);
       if (docId) {
-        await supabase.from("documentos").update({
-          file_path: storagePath, template_id: selectedTemplate, status: upErr ? "erro" : "concluido",
+        const { error: docErr } = await supabase.from("documentos").update({
+          file_path: storagePath, template_id: selectedTemplate, status: upErr ? "erro" : "emitido",
         }).eq("id", docId);
+        if (upErr) throw upErr;
+        if (docErr) throw docErr;
+      } else if (upErr) {
+        throw upErr;
       }
       saveAs(output, fileName);
-      toast.success("Documento AEP gerado com sucesso!");
+      toast.success("Documento AEP emitido com sucesso!");
     } catch (e: any) {
       toast.error("Erro ao gerar documento: " + (e.message || ""));
     } finally {

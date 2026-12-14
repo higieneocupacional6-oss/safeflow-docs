@@ -188,8 +188,8 @@ export default function AetValeNovo() {
             return <div key={f.id} className="flex flex-wrap items-center gap-3 p-3 border border-border rounded-md">
               <Checkbox checked={marcadas.includes(f.id)} onCheckedChange={(c) => alternarFuncao(s.id, f.id, c === true)} aria-label={f.nome_funcao} />
               <span className="text-sm break-words flex-1">{f.nome_funcao}</span>
-              <Badge variant="outline">{registro?.status === "salvo" ? "Salvo" : "Rascunho"}</Badge>
-              <Button variant="ghost" size="icon" aria-label={`Baixar ${f.nome_funcao}`} title="Baixar PDF" disabled={!registro || registro.status !== "salvo" || !!baixando} onClick={() => registro && void baixar(registro.id)}>{baixando === registro?.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}</Button>
+              <Badge variant="outline">{registro && registro.status !== "rascunho" ? "Emitido" : "Rascunho"}</Badge>
+              <Button variant="ghost" size="icon" aria-label={`Baixar ${f.nome_funcao}`} title="Baixar PDF" disabled={!registro || registro.status === "rascunho" || !!baixando} onClick={() => registro && void baixar(registro.id)}>{baixando === registro?.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}</Button>
               {indicada && <Badge variant="outline" className="border-red-500/40 text-red-700 dark:text-red-400 bg-red-500/10">Indicada pela AEP (Alto/Muito Alto)</Badge>}
             </div>;
           })}</div>
@@ -197,7 +197,7 @@ export default function AetValeNovo() {
         {registros.length > 0 && <div><h3 className="text-xs font-medium text-muted-foreground mb-2">Registros AET (VALE)</h3>
           <ul className="divide-y divide-border">{registros.map((r) => {
             const nome = s.funcoes.find((f) => f.id === funcaoDoRegistroAetVale(r.draft_snapshot))?.nome_funcao || "Função não identificada";
-            return <li key={r.id} className="py-2 flex justify-between items-center gap-3 text-sm"><Button variant="link" className="h-auto p-0 whitespace-normal text-left justify-start break-words" onClick={() => abrirRegistro(r.id)}>{nome}</Button><div className="flex items-center gap-2"><Badge variant="outline" className="shrink-0">{rotuloStatusAprErgo(r.status)}</Badge><Button variant="ghost" size="icon" aria-label={`Baixar registro ${nome}`} title="Baixar PDF" disabled={r.status !== "salvo" || !!baixando} onClick={() => void baixar(r.id)}><Download className="w-4 h-4" /></Button></div></li>;
+            return <li key={r.id} className="py-2 flex justify-between items-center gap-3 text-sm"><Button variant="link" className="h-auto p-0 whitespace-normal text-left justify-start break-words" onClick={() => abrirRegistro(r.id)}>{nome}</Button><div className="flex items-center gap-2"><Badge variant="outline" className="shrink-0">{rotuloStatusAprErgo(r.status)}</Badge><Button variant="ghost" size="icon" aria-label={`Baixar registro ${nome}`} title="Baixar PDF" disabled={r.status === "rascunho" || !!baixando} onClick={() => void baixar(r.id)}><Download className="w-4 h-4" /></Button></div></li>;
           })}</ul>
         </div>}
       </section>;

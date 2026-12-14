@@ -208,9 +208,23 @@ export default function Documentos() {
     else if (typeId === "pcmso") setTimeout(() => setPcmsoOpen(true), 100);
   };
 
+  const statusEmitido = (status: unknown) => {
+    const s = String(status || "").toLowerCase();
+    return s === "emitido" || s === "concluido" || s === "salvo";
+  };
+
   const handleDownload = async (doc: any) => {
+    const tipo = String(doc.tipo || "").toUpperCase();
     const path = doc.file_path || doc.upload_file_path;
     if (!path) {
+      if (tipo === "APR-ERGO" && statusEmitido(doc.status)) {
+        navigate(`/documentos/apr-ergo/registro/${doc.id}?baixar=1`);
+        return;
+      }
+      if (tipo === "AET-VALE" && statusEmitido(doc.status) && doc.empresa_id && doc.contrato_id) {
+        navigate(`/documentos/aet-vale/registro/${doc.id}?baixar=1`);
+        return;
+      }
       toast.error("Documento ainda não gerado");
       return;
     }
@@ -428,11 +442,19 @@ export default function Documentos() {
                             {d.nome_documento}
                           </div>
                         )}
-                        {d.status === "rascunho" && (
+                        {d.status === "rascunho" ? (
                           <Badge className="mt-1 border border-amber-300 bg-amber-100 text-[9px] text-amber-700">
                             Rascunho
                           </Badge>
-                        )}
+                        ) : (d.status === "emitido" || d.status === "concluido" || d.status === "salvo") ? (
+                          <Badge className="mt-1 border border-emerald-300 bg-emerald-100 text-[9px] text-emerald-700">
+                            Emitido
+                          </Badge>
+                        ) : d.status === "erro" ? (
+                          <Badge className="mt-1 border border-destructive/40 bg-destructive/10 text-[9px] text-destructive">
+                            Erro
+                          </Badge>
+                        ) : null}
                       </TableCell>
                       <TableCell className="text-sm">
                         {d.contrato_id ? contratoNome(d.contrato_id) : "Sem contrato"}
@@ -468,7 +490,14 @@ export default function Documentos() {
                             size="icon"
                             className="h-8 w-8"
                             title="Baixar"
-                            disabled={!d.file_path && !d.upload_file_path}
+                            disabled={
+                              !d.file_path
+                              && !d.upload_file_path
+                              && !(
+                                statusEmitido(d.status)
+                                && ["APR-ERGO", "AET-VALE"].includes(String(d.tipo || "").toUpperCase())
+                              )
+                            }
                             onClick={() => void handleDownload(d)}
                           >
                             <Download className="h-4 w-4" />

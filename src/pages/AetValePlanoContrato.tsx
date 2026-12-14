@@ -48,7 +48,7 @@ export default function AetValePlanoContrato() {
     if(!plano || !contexto.data || !empresaId || !contratoId || salvando) return;
     setSalvando(true);
     try {
-      const patch={draft_snapshot:{cronograma:plano} as unknown as Json,template_id:plano.templateId || null,status:"salvo",nome_documento:"AET (VALE) — Plano de ação"};
+      const patch={draft_snapshot:{cronograma:plano} as unknown as Json,template_id:plano.templateId || null,status:"emitido",nome_documento:"AET (VALE) — Plano de ação"};
       if(documentoId.current) {
         let q=supabase.from("documentos").update(patch).eq("id",documentoId.current).eq("tipo","AET-VALE-PLANO").eq("empresa_id",empresaId);
         q=contratoDb==null ? (q as any).is("contrato_id",null) : (q as any).eq("contrato_id",contratoDb);
