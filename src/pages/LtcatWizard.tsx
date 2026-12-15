@@ -43,6 +43,7 @@ import {
   createLtcatBaseline,
   createLtcatDatabaseSnapshot,
   createLtcatPersistedSnapshot,
+  resolveLtcatHydration,
   createSerialSaveQueue,
   diffLtcatEvaluations,
   LatestRequestGuard,
@@ -1257,7 +1258,9 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
           : "";
         const pending = pendingKey ? await durableQueueRef.current.get(pendingKey) : null;
         if (!canApplyResponse()) return;
-        if (pending && stableFingerprint((doc as any).draft_snapshot) === stableFingerprint(pending.databaseSnapshot ?? pending.snapshot)) {
+        // draft_snapshot não inclui riscos: igualdade de meta NÃO prova sync concluído.
+        // Só descarta fila já marcada como sincronizada (needsSync === false).
+        if (pending && pending.needsSync === false) {
           await durableQueueRef.current.removeIfRevision(pending.key, pending.revision);
           pendingProtectedRef.current = false;
         }
@@ -1314,21 +1317,19 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
                   step: typeof (doc as any).current_step === "number" ? (doc as any).current_step : 0,
                   riscos: [],
                 });
-          const activePending = pending && stableFingerprint((doc as any).draft_snapshot) !== stableFingerprint(pending.databaseSnapshot ?? pending.snapshot)
-            ? pending
-            : null;
-          if (activePending) {
-            applyRecoveredSnapshot(activePending.snapshot);
-            explicitDeletedEvaluationIdsRef.current = new Set(activePending.changes.deleteEvaluationIds);
-            pendingProtectedRef.current = operationNeedsSync(activePending);
-            setSaveState(!operationNeedsSync(activePending)
-              ? "saved"
-              : Number((doc as any).row_version || 1) === activePending.expectedVersion ? "pending" : "conflict");
-            setSaveError(!operationNeedsSync(activePending)
-              ? ""
-              : Number((doc as any).row_version || 1) === activePending.expectedVersion
-                ? "Alterações locais protegidas aguardando sincronização."
-                : "Existe uma versão mais recente no banco. Suas alterações locais foram preservadas.");
+          const hydration = resolveLtcatHydration([], pending, (doc as any).draft_snapshot);
+          if (hydration.discardPending && pending) {
+            await durableQueueRef.current.removeIfRevision(pending.key, pending.revision);
+            pendingProtectedRef.current = false;
+          }
+          if (hydration.usePendingUi && pending && operationNeedsSync(pending)) {
+            applyRecoveredSnapshot({ ...pending.snapshot, riscos: hydration.riscos });
+            explicitDeletedEvaluationIdsRef.current = new Set(pending.changes.deleteEvaluationIds);
+            pendingProtectedRef.current = true;
+            setSaveState(Number((doc as any).row_version || 1) === pending.expectedVersion ? "pending" : "conflict");
+            setSaveError(Number((doc as any).row_version || 1) === pending.expectedVersion
+              ? "Alterações locais protegidas aguardando sincronização."
+              : "Existe uma versão mais recente no banco. Suas alterações locais foram preservadas.");
             lastSavedFingerprintRef.current = stableFingerprint(createLtcatPersistedSnapshot(emptySnapshot));
           } else {
             explicitDeletedEvaluationIdsRef.current.clear();
@@ -1582,27 +1583,35 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
           step: typeof (doc as any).current_step === "number" ? (doc as any).current_step : 0,
           riscos: loadedRiscos,
         });
-        const activePending = pending && stableFingerprint((doc as any).draft_snapshot) !== stableFingerprint(pending.databaseSnapshot ?? pending.snapshot)
-          ? pending
-          : null;
-        if (activePending) {
-          applyRecoveredSnapshot(activePending.snapshot);
-          explicitDeletedEvaluationIdsRef.current = new Set(activePending.changes.deleteEvaluationIds);
-          pendingProtectedRef.current = operationNeedsSync(activePending);
-          setSaveState(!operationNeedsSync(activePending)
-            ? "saved"
-            : Number((doc as any).row_version || 1) === activePending.expectedVersion ? "pending" : "conflict");
-          setSaveError(!operationNeedsSync(activePending)
-            ? ""
-            : Number((doc as any).row_version || 1) === activePending.expectedVersion
-              ? "Alterações locais protegidas aguardando sincronização."
-              : "Existe uma versão mais recente no banco. Suas alterações locais foram preservadas.");
+        const hydration = resolveLtcatHydration(loadedRiscos, pending, (doc as any).draft_snapshot);
+        if (hydration.discardPending && pending) {
+          await durableQueueRef.current.removeIfRevision(pending.key, pending.revision);
+          pendingProtectedRef.current = false;
+        }
+        let syncPendingAfterLoad = false;
+        if (hydration.usePendingUi && pending && operationNeedsSync(pending)) {
+          // Mostra mescla (banco + fila) sem apagar o PostgreSQL; sync em seguida confirma no banco.
+          applyRecoveredSnapshot({ ...pending.snapshot, riscos: hydration.riscos as RiscoEntry[] });
+          explicitDeletedEvaluationIdsRef.current = new Set(pending.changes.deleteEvaluationIds);
+          pendingProtectedRef.current = true;
+          const versaoOk = Number((doc as any).row_version || 1) === pending.expectedVersion;
+          setSaveState(versaoOk ? "pending" : "conflict");
+          setSaveError(versaoOk
+            ? "Alterações locais protegidas aguardando sincronização."
+            : "Existe uma versão mais recente no banco. Suas alterações locais foram preservadas.");
           lastSavedFingerprintRef.current = stableFingerprint(createLtcatPersistedSnapshot(loadedSnapshot));
+          syncPendingAfterLoad = versaoOk && typeof navigator !== "undefined" && navigator.onLine;
         } else {
-          setRiscos(loadedRiscos);
-          markSnapshotAsSaved(loadedSnapshot, "load");
+          setRiscos(hydration.riscos as RiscoEntry[]);
+          markSnapshotAsSaved({
+            ...loadedSnapshot,
+            riscos: hydration.riscos,
+          }, "load");
         }
         setDocLoaded(true);
+        if (syncPendingAfterLoad) {
+          void handleSaveDraft(true, { riscos: hydration.riscos }, true);
+        }
         if (isReload) {
           console.log(`🔄 [LISTAGEM] Re-hidratada com ${loadedRiscos.length} avaliação(ões) do banco`);
         } else {
@@ -3724,8 +3733,12 @@ export default function LtcatWizard({ modo = "ltcat" }: { modo?: WizardModo } = 
         .select("row_version, draft_snapshot")
         .eq("id", operation.documentId)
         .maybeSingle();
-      if (stableFingerprint((current as any)?.draft_snapshot) === stableFingerprint(operation.databaseSnapshot ?? operation.snapshot)) {
-        return { rowVersion: Number((current as any)?.row_version || data.current_row_version), alreadyConfirmed: true };
+      {
+        const pendingDbSnap = operation.databaseSnapshot
+          ?? createLtcatDatabaseSnapshot(operation.snapshot || {});
+        if (stableFingerprint((current as any)?.draft_snapshot) === stableFingerprint(pendingDbSnap)) {
+          return { rowVersion: Number((current as any)?.row_version || data.current_row_version), alreadyConfirmed: true };
+        }
       }
       throw new Error("Existem alterações mais recentes neste documento. Seus dados locais foram preservados; revise antes de sincronizar novamente.");
     }

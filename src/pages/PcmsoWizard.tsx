@@ -89,6 +89,14 @@ export default function PcmsoWizard() {
   const [cronograma, setCronograma] = useState<PcmsoCronoItem[]>([]);
   const [rowVersion, setRowVersion] = useState(1);
   const [saveState, setSaveState] = useState<DraftSaveStatus>("idle");
+  // Gerar Documento — declarado antes do draftRef (evita TDZ / "before initialization")
+  const [selectedTemplate, setSelectedTemplate] = useState<string>("");
+  const [validating, setValidating] = useState(false);
+  const [validated, setValidated] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [generatedBlob, setGeneratedBlob] = useState<Blob | null>(null);
+  const [generatedFileName, setGeneratedFileName] = useState<string>("");
+  const [savedFilePath, setSavedFilePath] = useState<string>("");
   const saveQueueRef = useRef<Promise<boolean>>(Promise.resolve(true));
   const pgrSyncGenRef = useRef(0);
   const skipNextAutosaveRef = useRef(false);
@@ -189,15 +197,6 @@ export default function PcmsoWizard() {
     toast.success(`${copia.length} ação(ões) copiada(s) de ${modelo.empresa_nome}`);
   };
 
-
-  // Gerar Documento
-  const [selectedTemplate, setSelectedTemplate] = useState<string>("");
-  const [validating, setValidating] = useState(false);
-  const [validated, setValidated] = useState(false);
-  const [generating, setGenerating] = useState(false);
-  const [generatedBlob, setGeneratedBlob] = useState<Blob | null>(null);
-  const [generatedFileName, setGeneratedFileName] = useState<string>("");
-  const [savedFilePath, setSavedFilePath] = useState<string>("");
 
   const { data: templatesRaw = [] } = useQuery({
     queryKey: ["templates-pcmso"],

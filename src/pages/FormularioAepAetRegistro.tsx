@@ -48,6 +48,7 @@ import {
   persistirAepAetOfflineLocal,
   persistirAepAetOnline,
 } from "@/lib/aepAetPersistencia";
+import { preferAuthoritativeDraft } from "@/lib/draftAuthority";
 import { baixarAepAetPdf } from "@/lib/aepAetPdf";
 import { CONTRATO_INDEPENDENTE_SLUG } from "@/lib/empresaEscopo";
 import { cn } from "@/lib/utils";
@@ -377,8 +378,37 @@ export default function FormularioAepAetRegistro() {
         setOfflineRow(local);
         const pref = local.preferred_mode || getAepAetModoPreferido();
         setModo(pref);
-        // Se há alterações pendentes locais, prioriza o rascunho local
+        // PostgreSQL primeiro: fila local só entra se tiver mais conteúdo e, online, após sync.
         if (local.sync_status === "pending" || local.sync_status === "error") {
+          const decision = preferAuthoritativeDraft(carregados, local.dados);
+          if (decision === "discard-pending" || decision === "prefer-ui") {
+            setDados(carregados);
+            setEtapa(carregados.etapa_atual);
+            ultimoSalvoJson.current = JSON.stringify(carregados);
+            setInitDone(true);
+            return;
+          }
+          if (typeof navigator !== "undefined" && navigator.onLine && pref !== "offline") {
+            const sync = await persistirAepAetOnline({
+              documentoId: doc.id,
+              empresaId: doc.empresa_id,
+              setorId: snap.setor_id,
+              funcaoId: snap.funcao_id,
+              dados: local.dados,
+              userId: null,
+              offlineClientId: local.client_id,
+              offlineDeviceId: local.device_id,
+              offlineDeviceLabel: local.device_label,
+            });
+            if (cancelled) return;
+            if (sync.ok) {
+              setDados(local.dados);
+              setEtapa(local.dados.etapa_atual || 1);
+              ultimoSalvoJson.current = JSON.stringify(local.dados);
+              setInitDone(true);
+              return;
+            }
+          }
           setDados(local.dados);
           setEtapa(local.dados.etapa_atual || 1);
           ultimoSalvoJson.current = JSON.stringify(local.dados);

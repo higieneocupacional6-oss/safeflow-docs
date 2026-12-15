@@ -3,6 +3,7 @@
 - All AI generation endpoints use the managed Lovable AI credential through the shared Gemini Chat Completions adapter (_shared/formularioAepGateway.ts, called by aiStream) and the NDJSON envelope, because no separate provider key is configured; schemas that exceed the provider limit move short option lists into descriptions and the server keeps exact-match validation.
 
 - Civil dates use src/lib/dateOnly.ts for formatting, local defaults and day arithmetic; persist ISO date strings in PostgreSQL date columns and keep audit timestamps as instants to avoid timezone/DST day shifts.
+- Document drafts treat PostgreSQL as the sole source of truth on open and after save (draftAuthority / useDraftAutosave / LTCAT resolveLtcatHydration): IndexedDB queues are write-ahead/offline only and must never replace richer server data with empty or stale local snapshots; when online, pending local content is sent to PostgreSQL before it is applied to the UI.
 - LTCAT/Insalubridade descriptions persist on each parent evaluation in both save RPCs; ltcatRiskFields shares exact-risk aliases across row/risk template scopes, and grouping retains assessment type, technique, exposure and description distinctions to prevent field leakage.
 
 - Auth initialization must settle on success, rejected session reads and timeouts, validate identities with the auth server, and ignore stale lookups after newer auth events; network/5xx auth failures and same-user token refreshes keep the verified identity (no UI reset), so outages never log users out or bypass protected routes.

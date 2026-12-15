@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { preferAuthoritativeDraft } from "@/lib/draftAuthority";
 import {
   clearDraft,
   enqueueDraft,
@@ -36,6 +37,8 @@ type Options<T = unknown> = {
 /**
  * Autosave debounced + flush ao sair/ocultar aba.
  * Com `offline`: grava no IndexedDB antes do banco e reenvia ao reconectar.
+ * PostgreSQL é a fonte de verdade: a fila local não sobrescreve a UI enquanto online;
+ * só aplica rascunho pendente na tela depois que o banco confirma (ou se estiver offline).
  * `flush()` devolve o status final para a trava de saída (SaveGate).
  */
 export function useDraftAutosave<T = unknown>({
@@ -139,7 +142,7 @@ export function useDraftAutosave<T = unknown>({
 
   useEffect(() => {
     const cfg = offlineRef.current;
-    if (!enabled || !cfg?.scopeKey || !cfg.onRestorePending) return;
+    if (!enabled || !cfg?.scopeKey) return;
     if (restoredRef.current === cfg.scopeKey) return;
     restoredRef.current = cfg.scopeKey;
     let cancelled = false;
@@ -147,11 +150,46 @@ export function useDraftAutosave<T = unknown>({
       try {
         const pending = await readDraft<T>(cfg.scopeKey);
         if (cancelled || !pending) return;
-        cfg.onRestorePending?.(pending.payload);
+
+        const uiSnapshot = cfg.getSnapshot();
+        const decision = preferAuthoritativeDraft(uiSnapshot, pending.payload);
+
+        if (decision === "discard-pending") {
+          await clearDraft(cfg.scopeKey, pending.revision);
+          return;
+        }
+
+        if (decision === "prefer-ui") {
+          // Banco/UI já bastam: sincroniza o estado atual e não reaplica a fila na tela.
+          if (navigator.onLine) void runSave();
+          return;
+        }
+
+        // use-pending: há conteúdo local à frente do que está na UI.
         pendingRevisionRef.current = pending.revision;
-        setStatus("pending");
-        if (navigator.onLine) void runSave();
-        else setStatus("offline");
+        if (typeof navigator !== "undefined" && !navigator.onLine) {
+          cfg.onRestorePending?.(pending.payload);
+          setStatus("offline");
+          return;
+        }
+
+        // Online: grava no PostgreSQL primeiro; só então reflete na UI.
+        setStatus("saving");
+        try {
+          await cfg.send(pending.payload);
+          await clearDraft(cfg.scopeKey, pending.revision);
+          if (pendingRevisionRef.current === pending.revision) pendingRevisionRef.current = "";
+          if (!cancelled) {
+            cfg.onRestorePending?.(pending.payload);
+            setStatus("saved");
+          }
+        } catch (err) {
+          if (cancelled) return;
+          // Falhou o sync: mantém fila e mostra o rascunho local para não perder trabalho.
+          cfg.onRestorePending?.(pending.payload);
+          const status: DraftSaveStatus = isLikelyOfflineError(err) ? "offline" : "pending";
+          setStatus(status);
+        }
       } catch {
         /* ignore */
       }

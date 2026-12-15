@@ -257,6 +257,73 @@ export const diffLtcatEvaluations = (
 
 export type LtcatSaveAck = "confirmed" | "queued" | "conflict" | "failed";
 
+export type LtcatHydrationPending = {
+  needsSync?: boolean;
+  conflict?: boolean;
+  snapshot?: Record<string, unknown>;
+  databaseSnapshot?: Record<string, unknown>;
+  changes?: { deleteEvaluationIds?: string[] };
+};
+
+/**
+ * Decide o que mostrar ao abrir um LTCAT: PostgreSQL é a base.
+ * Fila IndexedDB só entra se ainda precisa sincronizar e não apaga dados já gravados.
+ */
+export const resolveLtcatHydration = (
+  loadedRiscos: Array<{ id: string } & Record<string, unknown>>,
+  pending: LtcatHydrationPending | null | undefined,
+  draftSnapshot: unknown,
+) => {
+  const dbRiscos = Array.isArray(loadedRiscos) ? loadedRiscos : [];
+  if (!pending || pending.conflict || pending.needsSync === false) {
+    return {
+      riscos: dbRiscos,
+      usePendingUi: false,
+      discardPending: Boolean(pending && pending.needsSync === false),
+    };
+  }
+
+  const pendingRiscos = Array.isArray(pending.snapshot?.riscos)
+    ? (pending.snapshot!.riscos as Array<{ id: string } & Record<string, unknown>>)
+    : [];
+  const deleted = new Set(
+    (pending.changes?.deleteEvaluationIds || []).map(String).filter(Boolean),
+  );
+
+  // Fila vazia/stale não pode esconder avaliações já confirmadas no PostgreSQL.
+  if (dbRiscos.length > 0 && pendingRiscos.length === 0) {
+    return { riscos: dbRiscos, usePendingUi: false, discardPending: true };
+  }
+
+  const byId = new Map<string, { id: string } & Record<string, unknown>>();
+  for (const row of dbRiscos) {
+    if (!deleted.has(String(row.id))) byId.set(String(row.id), row);
+  }
+  for (const row of pendingRiscos) {
+    const id = String(row.id || "");
+    if (!id || deleted.has(id)) continue;
+    byId.set(id, row);
+  }
+  const merged = Array.from(byId.values());
+  const dbKept = dbRiscos.filter((row) => !deleted.has(String(row.id))).length;
+  if (merged.length < dbKept) {
+    return { riscos: dbRiscos, usePendingUi: false, discardPending: true };
+  }
+
+  const pendingDbSnap =
+    pending.databaseSnapshot ?? createLtcatDatabaseSnapshot(pending.snapshot || {});
+  const metaMatches =
+    stableFingerprint(draftSnapshot) === stableFingerprint(pendingDbSnap);
+
+  // Meta do draft igual à fila NÃO significa sync concluído (riscos ficam fora do draft_snapshot).
+  return {
+    riscos: merged,
+    usePendingUi: true,
+    discardPending: false,
+    metaMatches,
+  };
+};
+
 /** Reidratação remota só quando não há gravação, edição local ou fila pendente. */
 export const podeReidratarLtcat = (flags: {
   persisting: boolean;
