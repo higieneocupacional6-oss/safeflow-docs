@@ -18,6 +18,9 @@ dist-ssr
 .env.test.local
 .env.production.local
 
+# Daemon local de desenvolvimento (API/Vite em segundo plano)
+.segcrm-dev/
+
 
 # Editor directories and files
 .vscode/*

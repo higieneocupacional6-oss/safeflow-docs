@@ -42,7 +42,7 @@ export function ApiConfigGate({ children }: { children: ReactNode }) {
   const [checking, setChecking] = useState(!publicRoute);
   const [offlineShell, setOfflineShell] = useState(false);
 
-  const probe = useCallback(async () => {
+  const probe = useCallback(async (opts?: { silent?: boolean }) => {
     if (isPublicUnauthPath()) {
       setReady(true);
       setChecking(false);
@@ -50,13 +50,17 @@ export function ApiConfigGate({ children }: { children: ReactNode }) {
       setOfflineShell(false);
       return;
     }
-    setChecking(true);
-    setError(null);
-    setReady(false);
-    setOfflineShell(false);
+    if (!opts?.silent) {
+      setChecking(true);
+      setError(null);
+      setReady(false);
+      setOfflineShell(false);
+    }
     try {
       await checkApiHealth();
       setReady(true);
+      setError(null);
+      setOfflineShell(false);
     } catch (err) {
       if (canUseErgoOfflineShell()) {
         setOfflineShell(true);
@@ -64,6 +68,7 @@ export function ApiConfigGate({ children }: { children: ReactNode }) {
         setError(null);
         return;
       }
+      setReady(false);
       setError(
         err instanceof Error
           ? err.message
@@ -78,6 +83,15 @@ export function ApiConfigGate({ children }: { children: ReactNode }) {
     void probe();
   }, [probe]);
 
+  // Reconecta sozinho quando a API volta (não fica preso na tela offline).
+  useEffect(() => {
+    if (!error || publicRoute) return;
+    const id = window.setInterval(() => {
+      void probe({ silent: true });
+    }, 3000);
+    return () => window.clearInterval(id);
+  }, [error, publicRoute, probe]);
+
   if (publicRoute || isPublicUnauthPath()) {
     return <>{children}</>;
   }
@@ -88,12 +102,13 @@ export function ApiConfigGate({ children }: { children: ReactNode }) {
         <section className="max-w-lg rounded-xl border bg-card p-6 text-center shadow-sm space-y-4">
           <h1 className="font-heading text-xl font-bold">SegCRM offline</h1>
           <p className="text-sm text-muted-foreground">{error}</p>
+          <p className="text-xs text-muted-foreground">
+            Tentando reconectar automaticamente…
+          </p>
           <p className="text-xs text-muted-foreground text-left space-y-1">
-            <span className="block">Para Ferramentas Ergonômicas offline, prepare o pacote com internet em</span>
-            <code className="block rounded bg-muted px-2 py-1 text-[11px]">/ferramentas-ergonomicas</code>
-            <span className="block">Em desenvolvimento, a API precisa estar em http://127.0.0.1:4000:</span>
-            <code className="block rounded bg-muted px-2 py-1 text-[11px]">npm run dev:api</code>
-            <span className="block">ou os dois juntos:</span>
+            <span className="block">Para manter a API sempre ligada neste PC (recomendado):</span>
+            <code className="block rounded bg-muted px-2 py-1 text-[11px]">npm run dev:daemon</code>
+            <span className="block">Ou, uma vez por sessão de desenvolvimento:</span>
             <code className="block rounded bg-muted px-2 py-1 text-[11px]">npm run dev:full</code>
           </p>
           <Button type="button" onClick={() => void probe()} disabled={checking}>
